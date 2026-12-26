@@ -58,6 +58,40 @@ pub async fn init_pool(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
         .execute(&pool)
         .await;
 
+    // Backfill `mini` and `map` categories for rows scanned before refine_category existed.
+    let _ = sqlx::query(
+        r#"
+        UPDATE assets SET category = 'map'
+        WHERE category IN ('texture', 'document', 'model')
+          AND (
+            lower(rel_path) LIKE '%/maps/%'
+            OR lower(rel_path) LIKE '%/battlemaps/%'
+            OR lower(rel_path) LIKE '%battlemap%'
+            OR lower(rel_path) LIKE '%battle_map%'
+            OR lower(rel_path) LIKE '%vtt_map%'
+            OR lower(rel_path) LIKE '%dungeon_map%'
+          )
+        "#,
+    )
+    .execute(&pool)
+    .await;
+    let _ = sqlx::query(
+        r#"
+        UPDATE assets SET category = 'mini'
+        WHERE category IN ('texture', 'document', 'model')
+          AND (
+            lower(rel_path) LIKE '%paper_minis/%'
+            OR lower(rel_path) LIKE '%printableheroes%'
+            OR lower(rel_path) LIKE '%paperforge%'
+            OR lower(rel_path) LIKE '%trashmobminis%'
+            OR lower(rel_path) LIKE '%onepagerules%'
+            OR (lower(rel_path) LIKE '%myminifactory%' AND lower(file_type) IN ('stl', '3mf'))
+          )
+        "#,
+    )
+    .execute(&pool)
+    .await;
+
     Ok(pool)
 }
 
