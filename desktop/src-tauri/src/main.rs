@@ -2,8 +2,21 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+#[derive(Clone, serde::Serialize)]
+struct BridgeEvent {
+    ts: u64,
+    method: String,
+    path: String,
+    body: String,
+    status: String,
+}
+
+struct BridgeLog(Arc<Mutex<Vec<BridgeEvent>>>);
 
 fn cache_dir() -> PathBuf {
     dirs::cache_dir()
@@ -168,10 +181,15 @@ async fn import_to_godot(
     Ok(format!("Imported to {}", dest.display()))
 }
 
-fn start_animpic_bridge() {
-    std::thread::spawn(|| {
+#[tauri::command]
+fn get_bridge_events(log: tauri::State<'_, BridgeLog>) -> Vec<BridgeEvent> {
+    log.0.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
+fn start_animpic_bridge(app: AppHandle, events: Arc<Mutex<Vec<BridgeEvent>>>) {
+    std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("bridge tokio runtime");
-        rt.block_on(async {
+        rt.block_on(async move {
             let listener = match TcpListener::bind("127.0.0.1:17851").await {
                 Ok(l) => l,
                 Err(_) => match TcpListener::bind("127.0.0.1:17852").await {
@@ -180,31 +198,63 @@ fn start_animpic_bridge() {
                 },
             };
             while let Ok((mut stream, _)) = listener.accept().await {
+                let app = app.clone();
+                let events = events.clone();
                 tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
+                    let mut buf = vec![0u8; 65536];
                     let n = stream.read(&mut buf).await.unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
                     let first_line = req.lines().next().unwrap_or("");
-                    let (status, body) = if first_line.starts_with("OPTIONS ") {
+                    let mut parts = first_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    let body_part = req
+                        .split_once("\r\n\r\n")
+                        .map(|(_, b)| b.trim().to_string())
+                        .unwrap_or_default();
+
+                    let (status, resp_body) = if method == "OPTIONS" {
                         ("204 No Content", "")
-                    } else if first_line.starts_with("GET /v1/status") {
+                    } else if method == "GET" && path.starts_with("/v1/status") {
                         (
                             "200 OK",
                             r#"{"service":"animpic-bridge","version":"0.4.11","apiVersion":1,"installed":true,"ready":true}"#,
                         )
                     } else {
-                        ("404 Not Found", r#"{"error":"not found"}"#)
+                        ("200 OK", r#"{"ok":true,"acknowledged":true}"#)
                     };
+
+                    if method != "OPTIONS" && !path.is_empty() {
+                        let ev = BridgeEvent {
+                            ts: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0),
+                            method: method.clone(),
+                            path: path.clone(),
+                            body: body_part.clone(),
+                            status: status.to_string(),
+                        };
+                        if let Ok(mut list) = events.lock() {
+                            list.push(ev.clone());
+                            if list.len() > 200 {
+                                let drain = list.len() - 200;
+                                list.drain(0..drain);
+                            }
+                        }
+                        let _ = app.emit("bridge-event", &ev);
+                    }
+
                     let resp = format!(
                         "HTTP/1.1 {status}\r\n\
                          Access-Control-Allow-Origin: https://animpic.store\r\n\
                          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-                         Access-Control-Allow-Headers: Accept, Content-Type\r\n\
+                         Access-Control-Allow-Headers: Accept, Content-Type, Authorization\r\n\
                          Content-Type: application/json\r\n\
                          Cache-Control: no-store\r\n\
                          Content-Length: {}\r\n\
-                         Connection: close\r\n\r\n{body}",
-                        body.len()
+                         Connection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes()).await;
                 });
@@ -214,12 +264,19 @@ fn start_animpic_bridge() {
 }
 
 fn main() {
-    start_animpic_bridge();
+    let events = Arc::new(Mutex::new(Vec::<BridgeEvent>::new()));
+    let events_for_bridge = events.clone();
     tauri::Builder::default()
+        .manage(BridgeLog(events))
+        .setup(move |app| {
+            start_animpic_bridge(app.handle().clone(), events_for_bridge.clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             pick_godot_project,
             open_in_blender,
-            import_to_godot
+            import_to_godot,
+            get_bridge_events
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -65,6 +65,7 @@
     <div class="search-box"><input id="q" type="search" placeholder="Search assets..." /></div>
     <select id="packSelect" style="width:180px"><option value="">All Packs</option></select>
     <button id="godotProjBtn">Godot Project: None</button>
+    <button id="bridgeLogBtn">Bridge Activity (0)</button>
   </header>
   <div class="tabs">
     <div class="tab active" data-cat="">All</div>
@@ -87,7 +88,8 @@
 
     const API_BASE = 'https://assets.lofwyr.net';
     const invoke = window.__TAURI__?.core?.invoke;
-    const state = { q: '', category: '', pack: '', assets: [], selected: null, godotDir: localStorage.getItem('godotDir') || '', threeCleanup: null };
+    const listen = window.__TAURI__?.event?.listen;
+    const state = { q: '', category: '', pack: '', assets: [], selected: null, godotDir: localStorage.getItem('godotDir') || '', bridgeEvents: [], threeCleanup: null };
 
     const $ = id => document.getElementById(id);
     const fmtSize = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`;
@@ -237,6 +239,53 @@
         loadAssets();
       };
     });
+
+    function updateBridgeBtn() {
+      $('bridgeLogBtn').textContent = `Bridge Activity (${state.bridgeEvents.length})`;
+    }
+
+    function renderBridgeDrawer() {
+      if (state.threeCleanup) { state.threeCleanup(); state.threeCleanup = null; }
+      $('layout').classList.add('with-drawer');
+      const d = $('drawer');
+      d.style.display = 'flex';
+      const rows = [...state.bridgeEvents].reverse().map(ev => {
+        const when = new Date(ev.ts * 1000).toLocaleTimeString();
+        const body = ev.body ? `<pre style="margin:6px 0 0;font-size:0.72rem;white-space:pre-wrap;word-break:break-all;background:var(--bg);padding:8px;border-radius:6px;border:1px solid var(--border)">${escapeHtml(ev.body)}</pre>` : '';
+        return `<div style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2)">
+          <div style="display:flex;justify-content:space-between;font-size:0.78rem">
+            <strong>${escapeHtml(ev.method)} ${escapeHtml(ev.path)}</strong>
+            <span style="color:var(--muted)">${when}</span>
+          </div>
+          <div style="font-size:0.72rem;color:var(--accent-2)">${escapeHtml(ev.status)}</div>
+          ${body}
+        </div>`;
+      }).join('');
+      d.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:1rem">Animpic Bridge Activity</strong>
+          <button id="closeDrawer">✕</button>
+        </div>
+        <div style="font-size:0.78rem;color:var(--muted)">Listening on <code>127.0.0.1:17851</code> (fallback <code>17852</code>) for <code>animpic.store</code> requests.</div>
+        ${rows || '<div style="color:var(--muted);font-size:0.84rem">No bridge requests received yet. Hit <strong>Send Build</strong> on animpic.store to see it here.</div>'}
+      `;
+      $('closeDrawer').onclick = () => { d.style.display = 'none'; $('layout').classList.remove('with-drawer'); };
+    }
+
+    $('bridgeLogBtn').onclick = () => renderBridgeDrawer();
+
+    if (invoke) {
+      invoke('get_bridge_events').then(list => {
+        if (Array.isArray(list)) { state.bridgeEvents = list; updateBridgeBtn(); }
+      }).catch(() => {});
+    }
+    if (listen) {
+      listen('bridge-event', e => {
+        state.bridgeEvents.push(e.payload);
+        updateBridgeBtn();
+        renderBridgeDrawer();
+      }).catch(() => {});
+    }
 
     loadStats();
     loadAssets();
