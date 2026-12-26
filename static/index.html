@@ -115,7 +115,10 @@
     <div class="tab" data-cat="map">Maps</div>
     <div class="tab" data-cat="document">PDFs</div>
     <div class="tab" data-cat="shader">Shaders</div>
-    <div class="stats-bar" id="statsBar">Loading...</div>
+    <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer;user-select:none;">
+      <input type="checkbox" id="groupToggle" checked /> Group minis
+    </label>
+    <div class="stats-bar" id="statsBar" style="margin-left:12px">Loading...</div>
   </div>
 
   <div class="layout" id="layout">
@@ -145,7 +148,7 @@
     import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
     import { FBXLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/FBXLoader.js';
 
-    const state = { q: '', category: '', pack: '', source: '', tag: '', assets: [], selected: null, threeCleanup: null };
+    const state = { q: '', category: '', pack: '', source: '', tag: '', groupMinis: true, assets: [], groups: new Map(), selected: null, threeCleanup: null };
     const thumbCache = new Map();
     const thumbQueue = [];
     let thumbBusy = false;
@@ -264,10 +267,106 @@
       if (state.pack) params.set('pack', state.pack);
       if (state.source) params.set('source', state.source);
       if (state.tag) params.set('tag', state.tag);
-      params.set('limit', '240');
+      params.set('limit', state.groupMinis ? '2000' : '240');
       const data = await fetch('/api/assets?' + params.toString()).then(r => r.json());
       state.assets = data.assets;
       renderGrid(data.total);
+    }
+
+    const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
+    const isImageAsset = a => IMAGE_EXTS.includes((a.fileType || '').toLowerCase());
+
+    function getMiniGroupKey(a) {
+      const p = (a.relPath || '').replace(/^\/+/, '');
+      const parts = p.split('/');
+      const phIdx = parts.findIndex(s => s.toLowerCase() === 'printableheroes');
+      if (phIdx >= 0 && parts.length > phIdx + 2) return parts.slice(0, phIdx + 3).join('/');
+      const pmIdx = parts.findIndex(s => s.toLowerCase() === 'paper_minis');
+      if (pmIdx >= 0 && parts.length > pmIdx + 2) return parts.slice(0, pmIdx + 3).join('/');
+      return null;
+    }
+
+    function formatGroupTitle(key) {
+      const seg = key.split('/').pop() || key;
+      return seg.replace(/^\d+[_-]+/, '').replace(/[_-]+/g, ' ').trim() || seg;
+    }
+
+    function scoreCover(a) {
+      const name = (a.originalName || a.title || '').toLowerCase();
+      const rel = (a.relPath || '').toLowerCase();
+      if (isImageAsset(a)) {
+        const isSil = name.includes('silhouette') || name.includes('blank');
+        const isBw = /\bbw\b|b&w|lineart|line_art|outline/.test(name);
+        const isBack = /\bback\b/.test(name);
+        const isFront = /\bfront\b/.test(name);
+        const isToken = name.includes('token') || rel.includes('vtt');
+        if (isSil) return 20;
+        if (isBw) return 30;
+        if (isFront && !isToken) return 100;
+        if (isToken) return 65;
+        if (!isBack) return 80;
+        return 50;
+      }
+      if (a.fileType === 'pdf') return 15;
+      if (a.fileType === 'stl' || a.fileType === '3mf') return 10;
+      return 1;
+    }
+
+    function classifyVariant(a) {
+      const name = (a.originalName || a.title || '').toLowerCase();
+      const rel = (a.relPath || '').toLowerCase();
+      if (a.fileType === 'pdf') return 'PDF';
+      if (a.fileType === 'stl' || a.fileType === '3mf') return '3D / STL';
+      if (name.includes('silhouette') || name.includes('blank')) return 'Silhouette';
+      if (/\bbw\b|b&w|lineart|line_art|outline/.test(name)) return 'B&W / Line';
+      if (name.includes('token') || rel.includes('vtt')) return 'VTT Token';
+      if (/\bfront\b/.test(name)) return 'Front';
+      if (/\bback\b/.test(name)) return 'Back';
+      return 'Sheet';
+    }
+
+    function cleanCardTags(tags) {
+      return (tags || []).filter(t => !/^\d{3,}-/.test(t) && !/-(pngs|free|pdf|cutfile)(-\d+)?$/.test(t) && t.length <= 28);
+    }
+
+    function buildDisplayItems(assets) {
+      state.groups = new Map();
+      if (!state.groupMinis) {
+        return assets.map(a => ({ kind: 'single', key: a.id, asset: a, items: [a], title: a.title }));
+      }
+      const order = [];
+      const buckets = new Map();
+      for (const a of assets) {
+        const gkey = getMiniGroupKey(a);
+        if (!gkey) {
+          order.push({ kind: 'single', key: a.id, asset: a, items: [a], title: a.title });
+          continue;
+        }
+        if (!buckets.has(gkey)) {
+          buckets.set(gkey, []);
+          order.push({ kind: 'group', key: gkey });
+        }
+        buckets.get(gkey).push(a);
+      }
+      return order.map(entry => {
+        if (entry.kind === 'single') return entry;
+        const items = buckets.get(entry.key);
+        const cover = [...items].sort((x, y) => scoreCover(y) - scoreCover(x))[0];
+        const tagSet = new Set();
+        for (const it of items) for (const t of cleanCardTags(it.tags)) tagSet.add(t);
+        const group = {
+          kind: 'group',
+          key: entry.key,
+          title: formatGroupTitle(entry.key),
+          asset: cover,
+          items,
+          totalSize: items.reduce((s, x) => s + (x.size || 0), 0),
+          tags: [...tagSet].slice(0, 4),
+          exts: [...new Set(items.map(x => (x.fileType || '').toUpperCase()))].slice(0, 2).join('/'),
+        };
+        state.groups.set(entry.key, group);
+        return group;
+      });
     }
 
     function renderGrid(total) {
@@ -276,14 +375,16 @@
         g.innerHTML = '<div style="color:var(--muted);padding:20px;">No assets found.</div>';
         return;
       }
-      g.innerHTML = state.assets.map(a => {
+      const items = buildDisplayItems(state.assets);
+      g.innerHTML = items.map(entry => {
+        const a = entry.asset;
         let thumb = '<div class="icon">📦</div>';
         const previewPath = a.extra?.previewModelPath;
         if (previewPath) {
           a.previewUrl = '/files/' + previewPath.split('/').map(encodeURIComponent).join('/');
           a.previewExt = previewPath.toLowerCase().endsWith('.glb') ? 'glb' : 'gltf';
         }
-        const isImage = ['png', 'jpg', 'jpeg', 'webp', 'svg'].includes((a.fileType || '').toLowerCase());
+        const isImage = isImageAsset(a);
         const is3d = (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) || Boolean(previewPath);
         if (isImage) thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
@@ -293,20 +394,31 @@
         else if (a.category === 'map') thumb = '<div class="icon">🗺️</div>';
         else if (a.category === 'document') thumb = '<div class="icon">📄</div>';
         else if (a.category === 'shader') thumb = '<div class="icon">✨</div>';
-        const tags = a.tags.slice(0, 4).map(t => `<span class="tag">${t}</span>`).join('');
-        const selClass = state.selected?.id === a.id ? 'selected' : '';
+        const tags = (entry.kind === 'group' ? entry.tags : a.tags.slice(0, 4)).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('');
+        const isSel = entry.kind === 'group' ? entry.items.some(x => x.id === state.selected?.id) : state.selected?.id === a.id;
+        const badgeText = entry.kind === 'group' ? `${entry.items.length} files` : a.category;
+        const extText = entry.kind === 'group' ? entry.exts : a.fileType;
+        const sizeText = entry.kind === 'group' ? fmtSize(entry.totalSize) : fmtSize(a.size);
+        const attrKey = entry.kind === 'group' ? `data-group="${escapeHtml(entry.key)}"` : `data-id="${a.id}"`;
         return `
-          <div class="card ${selClass}" data-id="${a.id}">
-            <div class="thumb" data-id="${a.id}" ${is3d ? 'data-model="1"' : ''}>${thumb}<span class="badge">${a.category}</span><span class="ext">${a.fileType}</span></div>
+          <div class="card ${isSel ? 'selected' : ''}" ${attrKey}>
+            <div class="thumb" data-id="${a.id}" ${is3d ? 'data-model="1"' : ''}>${thumb}<span class="badge">${escapeHtml(badgeText)}</span><span class="ext">${escapeHtml(extText)}</span></div>
             <div class="card-body">
-              <div class="card-title">${escapeHtml(a.title)}</div>
-              <div class="card-meta"><span>${escapeHtml(a.pack)}</span><span>${fmtSize(a.size)}</span></div>
+              <div class="card-title">${escapeHtml(entry.title)}</div>
+              <div class="card-meta"><span>${escapeHtml(a.pack)}</span><span>${sizeText}</span></div>
               <div class="tag-row">${tags}</div>
             </div>
           </div>`;
       }).join('');
       g.querySelectorAll('.card').forEach(el => {
-        el.onclick = () => selectAsset(state.assets.find(x => x.id === el.dataset.id));
+        el.onclick = () => {
+          if (el.dataset.group) {
+            const grp = state.groups.get(el.dataset.group);
+            if (grp) selectAsset(grp.asset, grp);
+          } else {
+            selectAsset(state.assets.find(x => x.id === el.dataset.id), null);
+          }
+        };
       });
       observeModelThumbs();
     }
@@ -315,7 +427,7 @@
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
-    function selectAsset(a) {
+    function selectAsset(a, group = null) {
       if (!a) return;
       state.selected = a;
       if (state.threeCleanup) { state.threeCleanup(); state.threeCleanup = null; }
@@ -323,13 +435,37 @@
       const d = $('drawer');
       d.style.display = 'flex';
 
+      let variantHtml = '';
+      if (group && group.items.length > 1) {
+        const byKind = new Map();
+        for (const it of group.items) {
+          const k = classifyVariant(it);
+          if (!byKind.has(k)) byKind.set(k, []);
+          byKind.get(k).push(it);
+        }
+        const order = ['Front', 'Back', 'Sheet', 'VTT Token', 'PDF', '3D / STL', 'B&W / Line', 'Silhouette'];
+        const keys = [...byKind.keys()].sort((x, y) => (order.indexOf(x) === -1 ? 99 : order.indexOf(x)) - (order.indexOf(y) === -1 ? 99 : order.indexOf(y)));
+        variantHtml = `<div class="field"><label>Variants (${group.items.length} files)</label><div style="display:flex;flex-direction:column;gap:8px;max-height:190px;overflow-y:auto;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;">` +
+          keys.map(k => {
+            const list = byKind.get(k);
+            return `<div><div style="font-size:0.7rem;color:var(--muted);margin-bottom:4px;font-weight:600;">${escapeHtml(k)} (${list.length})</div><div style="display:flex;flex-wrap:wrap;gap:4px;">` +
+              list.map(it => {
+                const active = it.id === a.id ? 'border-color:var(--accent);color:var(--accent);background:rgba(88,166,255,0.14);' : '';
+                const shortLabel = (it.originalName || it.title).replace(/\.[^.]+$/, '').replace(new RegExp('^' + group.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[ _-]*', 'i'), '').trim() || it.fileType.toUpperCase();
+                return `<button type="button" class="variant-btn" data-vid="${it.id}" style="padding:3px 7px;font-size:0.7rem;${active}">${escapeHtml(shortLabel.slice(0, 28))}</button>`;
+              }).join('') + `</div></div>`;
+          }).join('') + `</div></div>`;
+      }
+
+      const heading = group ? `${group.title}` : a.title;
       const extraRows = Object.entries(a.extra || {}).map(([k, v]) => `<div><span>${escapeHtml(k)}</span>${escapeHtml(String(v))}</div>`).join('');
       d.innerHTML = `
         <div class="drawer-header">
-          <h2>${escapeHtml(a.title)}</h2>
+          <h2>${escapeHtml(heading)}</h2>
           <button id="closeDrawer">✕</button>
         </div>
         <div class="preview-box" id="previewBox"></div>
+        ${variantHtml}
         <div class="kv">
           <div><span>File</span>${escapeHtml(a.originalName)}</div>
           <div><span>Size</span>${fmtSize(a.size)}</div>
@@ -354,6 +490,12 @@
         $('layout').classList.remove('with-drawer');
         state.selected = null;
       };
+      d.querySelectorAll('.variant-btn').forEach(btn => {
+        btn.onclick = () => {
+          const next = group?.items.find(x => x.id === btn.dataset.vid);
+          if (next) selectAsset(next, group);
+        };
+      });
       $('saveMetaBtn').onclick = async () => {
         const payload = {
           title: $('edTitle').value,
@@ -442,6 +584,7 @@
     $('q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; loadAssets(); }, 180); };
     $('packSelect').onchange = e => { state.pack = e.target.value; loadAssets(); };
     $('sourceSelect').onchange = e => { state.source = e.target.value; loadAssets(); };
+    $('groupToggle').onchange = e => { state.groupMinis = e.target.checked; loadAssets(); };
     document.querySelectorAll('.tab').forEach(t => {
       t.onclick = () => {
         document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
