@@ -151,13 +151,15 @@ pub fn build_record(
         .unwrap_or_default();
 
     let parts: Vec<&str> = rel_path.split('/').collect();
+    let base_category = category;
+    let category = refine_category(rel_path, ext, base_category);
     let pack = detect_pack(&parts);
     let source = detect_source(rel_path, &pack);
     let title = clean_title(&stem);
     let sha256 = hash_file(path);
-    let extra = extract_extra(path, rel_path, ext, category);
+    let extra = extract_extra(path, rel_path, ext, base_category);
     let (mut tags, mut description, licenses) =
-        enrich_metadata(&title, &original_name, &parts, &pack, ext, category);
+        enrich_metadata(&title, &original_name, &parts, &pack, ext, &category);
 
     // If a sidecar metadata.json exists in the same folder or parent (e.g. Printable Heroes), merge its tags & description
     let mut cur_dir = path.parent();
@@ -224,6 +226,32 @@ pub fn build_record(
         mtime,
         extra,
     }
+}
+
+fn refine_category(rel_path: &str, ext: &str, base: &str) -> String {
+    let lower = rel_path.to_lowercase();
+    let is_visual_or_doc = matches!(base, "texture" | "document" | "model");
+    if is_visual_or_doc
+        && (lower.contains("/maps/")
+            || lower.contains("/battlemaps/")
+            || lower.contains("battlemap")
+            || lower.contains("battle_map")
+            || lower.contains("vtt_map")
+            || lower.contains("dungeon_map"))
+    {
+        return "map".to_string();
+    }
+    if is_visual_or_doc
+        && (lower.contains("paper_minis/")
+            || lower.contains("printableheroes")
+            || lower.contains("paperforge")
+            || lower.contains("trashmobminis")
+            || lower.contains("onepagerules")
+            || (lower.contains("myminifactory") && matches!(ext, "stl" | "3mf")))
+    {
+        return "mini".to_string();
+    }
+    base.to_string()
 }
 
 fn detect_pack(parts: &[&str]) -> String {

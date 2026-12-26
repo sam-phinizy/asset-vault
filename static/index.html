@@ -111,6 +111,8 @@
     <div class="tab" data-cat="scene">Scenes (.tscn)</div>
     <div class="tab" data-cat="audio">Audio</div>
     <div class="tab" data-cat="texture">2D / Textures</div>
+    <div class="tab" data-cat="mini">Minis</div>
+    <div class="tab" data-cat="map">Maps</div>
     <div class="tab" data-cat="document">PDFs</div>
     <div class="tab" data-cat="shader">Shaders</div>
     <div class="stats-bar" id="statsBar">Loading...</div>
@@ -281,11 +283,14 @@
           a.previewUrl = '/files/' + previewPath.split('/').map(encodeURIComponent).join('/');
           a.previewExt = previewPath.toLowerCase().endsWith('.glb') ? 'glb' : 'gltf';
         }
+        const isImage = ['png', 'jpg', 'jpeg', 'webp', 'svg'].includes((a.fileType || '').toLowerCase());
         const is3d = (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) || Boolean(previewPath);
-        if (a.category === 'texture') thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
+        if (isImage) thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
         else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
         else if (a.category === 'scene') thumb = '<div class="icon">🎬</div>';
+        else if (a.category === 'mini') thumb = '<div class="icon">♟️</div>';
+        else if (a.category === 'map') thumb = '<div class="icon">🗺️</div>';
         else if (a.category === 'document') thumb = '<div class="icon">📄</div>';
         else if (a.category === 'shader') thumb = '<div class="icon">✨</div>';
         const tags = a.tags.slice(0, 4).map(t => `<span class="tag">${t}</span>`).join('');
@@ -369,7 +374,8 @@
     }
 
     function renderPreview(a, box) {
-      if (a.category === 'texture') {
+      const isImage = ['png', 'jpg', 'jpeg', 'webp', 'svg'].includes((a.fileType || '').toLowerCase());
+      if (isImage) {
         box.innerHTML = `<img src="${a.fileUrl}" alt="">`;
       } else if (a.category === 'audio') {
         box.innerHTML = `<audio controls autoplay src="${a.fileUrl}" style="width:90%"></audio>`;
