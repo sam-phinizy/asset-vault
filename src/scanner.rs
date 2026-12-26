@@ -246,6 +246,12 @@ fn detect_source(rel_path: &str, pack: &str) -> String {
         "printable-heroes".to_string()
     } else if lower_rel.contains("paperforge") {
         "patreon:paperforge".to_string()
+    } else if lower_rel.contains("trashmobminis") {
+        "patreon:trashmobminis".to_string()
+    } else if lower_rel.contains("onepagerules") {
+        "patreon:onepagerules".to_string()
+    } else if lower_rel.contains("drivethrurpg") {
+        "drivethrurpg".to_string()
     } else if lower_pack.contains("universal_base_characters") || lower_pack.contains("universal_animation_library") {
         "quaternius".to_string()
     } else if lower_rel.contains("epic_rpg_audio") {
