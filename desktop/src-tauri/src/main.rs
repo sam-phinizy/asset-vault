@@ -186,6 +186,163 @@ fn get_bridge_events(log: tauri::State<'_, BridgeLog>) -> Vec<BridgeEvent> {
     log.0.lock().map(|v| v.clone()).unwrap_or_default()
 }
 
+fn emit_bridge_event(
+    app: &AppHandle,
+    events: &Arc<Mutex<Vec<BridgeEvent>>>,
+    method: &str,
+    path: &str,
+    body: String,
+    status: &str,
+) {
+    let ev = BridgeEvent {
+        ts: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        method: method.to_string(),
+        path: path.to_string(),
+        body,
+        status: status.to_string(),
+    };
+    if let Ok(mut list) = events.lock() {
+        list.push(ev.clone());
+        if list.len() > 200 {
+            let drain = list.len() - 200;
+            list.drain(0..drain);
+        }
+    }
+    let _ = app.emit("bridge-event", &ev);
+}
+
+fn collect_urls(v: &serde_json::Value, out: &mut Vec<(String, Option<String>)>) {
+    match v {
+        serde_json::Value::Object(map) => {
+            let fname = map
+                .get("filename")
+                .or_else(|| map.get("name"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            for key in ["url", "downloadUrl", "download_url", "fileUrl", "file_url"] {
+                if let Some(u) = map.get(key).and_then(|x| x.as_str()) {
+                    if u.starts_with("http://") || u.starts_with("https://") {
+                        out.push((u.to_string(), fname.clone()));
+                    }
+                }
+            }
+            for val in map.values() {
+                collect_urls(val, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_urls(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn forward_urls_to_server(
+    app: AppHandle,
+    events: Arc<Mutex<Vec<BridgeEvent>>>,
+    urls: Vec<(String, Option<String>)>,
+) {
+    let client = reqwest::Client::new();
+    let api_base = "https://assets.lofwyr.net";
+    for (url, maybe_name) in urls {
+        let fname = maybe_name.unwrap_or_else(|| {
+            url.split('?')
+                .next()
+                .unwrap_or(&url)
+                .rsplit('/')
+                .next()
+                .unwrap_or("asset.bin")
+                .to_string()
+        });
+        emit_bridge_event(
+            &app,
+            &events,
+            "UPLOAD",
+            &fname,
+            format!("Downloading from {url}"),
+            "DOWNLOADING",
+        );
+        let resp = match client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                emit_bridge_event(
+                    &app,
+                    &events,
+                    "UPLOAD",
+                    &fname,
+                    format!("Download failed: HTTP {}", r.status()),
+                    "ERROR",
+                );
+                continue;
+            }
+            Err(e) => {
+                emit_bridge_event(
+                    &app,
+                    &events,
+                    "UPLOAD",
+                    &fname,
+                    format!("Download error: {e}"),
+                    "ERROR",
+                );
+                continue;
+            }
+        };
+        let bytes = match resp.bytes().await {
+            Ok(b) => b.to_vec(),
+            Err(e) => {
+                emit_bridge_event(
+                    &app,
+                    &events,
+                    "UPLOAD",
+                    &fname,
+                    format!("Read error: {e}"),
+                    "ERROR",
+                );
+                continue;
+            }
+        };
+        let form = reqwest::multipart::Form::new()
+            .text("pack", "animpic_bridge")
+            .part(
+                "file",
+                reqwest::multipart::Part::bytes(bytes).file_name(fname.clone()),
+            );
+        match client.post(format!("{api_base}/api/assets")).multipart(form).send().await {
+            Ok(r) if r.status().is_success() => {
+                let txt = r.text().await.unwrap_or_default();
+                emit_bridge_event(&app, &events, "UPLOAD", &fname, txt, "200 UPLOADED");
+            }
+            Ok(r) => {
+                let st = r.status();
+                let txt = r.text().await.unwrap_or_default();
+                emit_bridge_event(
+                    &app,
+                    &events,
+                    "UPLOAD",
+                    &fname,
+                    format!("Server HTTP {st}: {txt}"),
+                    "ERROR",
+                );
+            }
+            Err(e) => {
+                emit_bridge_event(
+                    &app,
+                    &events,
+                    "UPLOAD",
+                    &fname,
+                    format!("Upload error: {e}"),
+                    "ERROR",
+                );
+            }
+        }
+    }
+}
+
 fn start_animpic_bridge(app: AppHandle, events: Arc<Mutex<Vec<BridgeEvent>>>) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("bridge tokio runtime");
@@ -225,24 +382,17 @@ fn start_animpic_bridge(app: AppHandle, events: Arc<Mutex<Vec<BridgeEvent>>>) {
                     };
 
                     if method != "OPTIONS" && !path.is_empty() {
-                        let ev = BridgeEvent {
-                            ts: std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_secs())
-                                .unwrap_or(0),
-                            method: method.clone(),
-                            path: path.clone(),
-                            body: body_part.clone(),
-                            status: status.to_string(),
-                        };
-                        if let Ok(mut list) = events.lock() {
-                            list.push(ev.clone());
-                            if list.len() > 200 {
-                                let drain = list.len() - 200;
-                                list.drain(0..drain);
+                        emit_bridge_event(&app, &events, &method, &path, body_part.clone(), status);
+                        if !path.starts_with("/v1/status") && !body_part.is_empty() {
+                            if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&body_part) {
+                                let mut urls = Vec::new();
+                                collect_urls(&json_val, &mut urls);
+                                urls.dedup();
+                                if !urls.is_empty() {
+                                    tokio::spawn(forward_urls_to_server(app.clone(), events.clone(), urls));
+                                }
                             }
                         }
-                        let _ = app.emit("bridge-event", &ev);
                     }
 
                     let resp = format!(

@@ -8,7 +8,7 @@ tauri-build = { version = "2.0", features = [] }
 
 [dependencies]
 dirs = "6.0"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.12", features = ["json", "multipart"] }
 rfd = "0.15"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
