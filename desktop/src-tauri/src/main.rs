@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 fn cache_dir() -> PathBuf {
     dirs::cache_dir()
@@ -166,7 +168,53 @@ async fn import_to_godot(
     Ok(format!("Imported to {}", dest.display()))
 }
 
+fn start_animpic_bridge() {
+    std::thread::spawn(|| {
+        let rt = tokio::runtime::Runtime::new().expect("bridge tokio runtime");
+        rt.block_on(async {
+            let listener = match TcpListener::bind("127.0.0.1:17851").await {
+                Ok(l) => l,
+                Err(_) => match TcpListener::bind("127.0.0.1:17852").await {
+                    Ok(l) => l,
+                    Err(_) => return,
+                },
+            };
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let (status, body) = if first_line.starts_with("OPTIONS ") {
+                        ("204 No Content", "")
+                    } else if first_line.starts_with("GET /v1/status") {
+                        (
+                            "200 OK",
+                            r#"{"service":"animpic-bridge","version":"0.4.11","apiVersion":1,"installed":true,"ready":true}"#,
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"error":"not found"}"#)
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\n\
+                         Access-Control-Allow-Origin: https://animpic.store\r\n\
+                         Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+                         Access-Control-Allow-Headers: Accept, Content-Type\r\n\
+                         Content-Type: application/json\r\n\
+                         Cache-Control: no-store\r\n\
+                         Content-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+    });
+}
+
 fn main() {
+    start_animpic_bridge();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             pick_godot_project,
