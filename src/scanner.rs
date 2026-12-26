@@ -28,6 +28,7 @@ pub fn classify_ext(ext: &str) -> Option<&'static str> {
         "tscn" => Some("scene"),
         "wav" | "mp3" | "ogg" | "flac" => Some("audio"),
         "png" | "jpg" | "jpeg" | "webp" | "svg" => Some("texture"),
+        "pdf" => Some("document"),
         "gdshader" | "glsl" | "wgsl" => Some("shader"),
         _ => None,
     }
@@ -154,7 +155,57 @@ pub fn build_record(
     let title = clean_title(&stem);
     let sha256 = hash_file(path);
     let extra = extract_extra(path, rel_path, ext, category);
-    let (tags, description, licenses) = enrich_metadata(&title, &original_name, &parts, &pack, ext, category);
+    let (mut tags, mut description, licenses) =
+        enrich_metadata(&title, &original_name, &parts, &pack, ext, category);
+
+    // If a sidecar metadata.json exists in the same folder or parent (e.g. Printable Heroes), merge its tags & description
+    let mut cur_dir = path.parent();
+    for _ in 0..2 {
+        if let Some(d) = cur_dir {
+            let meta_path = d.join("metadata.json");
+            if let Ok(raw) = std::fs::read_to_string(&meta_path)
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+            {
+                let mut set: BTreeSet<String> = tags.into_iter().collect();
+                if let Some(arr) = val.get("tags").and_then(|v| v.as_array()) {
+                    for t in arr.iter().filter_map(|x| x.as_str()) {
+                        let s = slugify(t);
+                        if !s.is_empty() {
+                            set.insert(s);
+                        }
+                    }
+                }
+                if let Some(st) = val.get("superType").and_then(|v| v.as_str()) {
+                    let s = slugify(st);
+                    if !s.is_empty() {
+                        set.insert(s);
+                    }
+                }
+                if let Some(st) = val.get("subType").and_then(|v| v.as_str()) {
+                    let s = slugify(st);
+                    if !s.is_empty() {
+                        set.insert(s);
+                    }
+                }
+                if let Some(arr) = val.get("environments").and_then(|v| v.as_array()) {
+                    for e in arr.iter().filter_map(|x| x.as_str()) {
+                        let s = slugify(e);
+                        if !s.is_empty() {
+                            set.insert(s);
+                        }
+                    }
+                }
+                tags = set.into_iter().collect();
+                if let Some(desc) = val.get("description").and_then(|v| v.as_str())
+                    && !desc.trim().is_empty()
+                {
+                    description = desc.trim().to_string();
+                }
+                break;
+            }
+            cur_dir = d.parent();
+        }
+    }
 
     ScannedRecord {
         rel_path: rel_path.to_string(),

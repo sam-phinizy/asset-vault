@@ -110,6 +110,7 @@
     <div class="tab" data-cat="scene">Scenes (.tscn)</div>
     <div class="tab" data-cat="audio">Audio</div>
     <div class="tab" data-cat="texture">2D / Textures</div>
+    <div class="tab" data-cat="document">PDFs</div>
     <div class="tab" data-cat="shader">Shaders</div>
     <div class="stats-bar" id="statsBar">Loading...</div>
   </div>
@@ -279,6 +280,7 @@
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
         else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
         else if (a.category === 'scene') thumb = '<div class="icon">🎬</div>';
+        else if (a.category === 'document') thumb = '<div class="icon">📄</div>';
         else if (a.category === 'shader') thumb = '<div class="icon">✨</div>';
         const tags = a.tags.slice(0, 4).map(t => `<span class="tag">${t}</span>`).join('');
         const selClass = state.selected?.id === a.id ? 'selected' : '';
@@ -364,6 +366,8 @@
         box.innerHTML = `<img src="${a.fileUrl}" alt="">`;
       } else if (a.category === 'audio') {
         box.innerHTML = `<audio controls autoplay src="${a.fileUrl}" style="width:90%"></audio>`;
+      } else if (a.fileType === 'pdf') {
+        box.innerHTML = `<iframe src="${a.fileUrl}" style="width:100%;height:100%;border:0;background:#fff"></iframe>`;
       } else if (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) {
         mount3D(a.fileUrl, a.fileType, box);
       } else if (a.previewUrl) {
