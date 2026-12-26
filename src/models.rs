@@ -10,6 +10,7 @@ pub struct Asset {
     pub category: String,
     pub file_type: String,
     pub pack: String,
+    pub source: String,
     pub tags: Vec<String>,
     pub description: String,
     pub licenses: Vec<String>,
@@ -52,6 +53,7 @@ pub struct SearchQuery {
     pub tag: Option<String>,
     pub file_type: Option<String>,
     pub pack: Option<String>,
+    pub source: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -70,4 +72,5 @@ pub struct LibraryStats {
     pub by_category: std::collections::BTreeMap<String, usize>,
     pub by_file_type: std::collections::BTreeMap<String, usize>,
     pub by_pack: std::collections::BTreeMap<String, usize>,
+    pub by_source: std::collections::BTreeMap<String, usize>,
 }

@@ -296,6 +296,7 @@ async fn upload_asset(
             tag: None,
             file_type: None,
             pack: None,
+            source: None,
             limit: Some(20),
             offset: Some(0),
         },

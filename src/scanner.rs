@@ -152,6 +152,7 @@ pub fn build_record(
 
     let parts: Vec<&str> = rel_path.split('/').collect();
     let pack = detect_pack(&parts);
+    let source = detect_source(rel_path, &pack);
     let title = clean_title(&stem);
     let sha256 = hash_file(path);
     let extra = extract_extra(path, rel_path, ext, category);
@@ -214,6 +215,7 @@ pub fn build_record(
         category: category.to_string(),
         file_type: ext.to_string(),
         pack,
+        source,
         tags,
         description,
         licenses,
@@ -232,6 +234,32 @@ fn detect_pack(parts: &[&str]) -> String {
         parts[0].to_string()
     } else {
         "Uncategorized".to_string()
+    }
+}
+
+fn detect_source(rel_path: &str, pack: &str) -> String {
+    let lower_rel = rel_path.to_lowercase();
+    let lower_pack = pack.to_lowercase();
+    if lower_rel.contains("animpic_godot4") || lower_pack.starts_with("poly_") {
+        "animpic-store".to_string()
+    } else if lower_rel.contains("printableheroes") {
+        "printable-heroes".to_string()
+    } else if lower_rel.contains("paperforge") {
+        "patreon:paperforge".to_string()
+    } else if lower_pack.contains("universal_base_characters") || lower_pack.contains("universal_animation_library") {
+        "quaternius".to_string()
+    } else if lower_rel.contains("epic_rpg_audio") {
+        "humble-bundle".to_string()
+    } else if lower_pack.contains("combat_sounds") {
+        "combat-sounds-lite".to_string()
+    } else if lower_pack.contains("jackals") {
+        "jackals-vtt".to_string()
+    } else if lower_pack.contains("decorative_ornament") {
+        "vecteezy".to_string()
+    } else if lower_rel.starts_with("uploads/") {
+        "upload".to_string()
+    } else {
+        "local".to_string()
     }
 }
 

@@ -31,6 +31,7 @@ pub async fn init_pool(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
             category TEXT NOT NULL,
             file_type TEXT NOT NULL,
             pack TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'local',
             tags_json TEXT NOT NULL,
             description TEXT NOT NULL,
             licenses_json TEXT NOT NULL,
@@ -48,6 +49,14 @@ pub async fn init_pool(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
     )
     .execute(&pool)
     .await?;
+
+    // Migration for existing databases created before the `source` column existed.
+    let _ = sqlx::query("ALTER TABLE assets ADD COLUMN source TEXT NOT NULL DEFAULT 'local'")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("CREATE INDEX IF NOT EXISTS idx_assets_source ON assets(source)")
+        .execute(&pool)
+        .await;
 
     Ok(pool)
 }
@@ -93,6 +102,7 @@ fn row_to_asset(row: &sqlx::sqlite::SqliteRow, public_url: &str) -> Asset {
         category: row.get("category"),
         file_type: row.get("file_type"),
         pack: row.get("pack"),
+        source: row.try_get("source").unwrap_or_else(|_| "local".to_string()),
         tags,
         description: row.get("description"),
         licenses,
@@ -149,6 +159,7 @@ pub async fn search_assets(
         .trim_start_matches('.')
         .to_string();
     let pack = q.pack.as_deref().unwrap_or("").trim().to_lowercase();
+    let source = q.source.as_deref().unwrap_or("").trim().to_lowercase();
 
     let mut filtered: Vec<Asset> = all
         .into_iter()
@@ -160,6 +171,9 @@ pub async fn search_assets(
                 return false;
             }
             if !pack.is_empty() && a.pack.to_lowercase() != pack {
+                return false;
+            }
+            if !source.is_empty() && a.source.to_lowercase() != source {
                 return false;
             }
             if !tag.is_empty() && !a.tags.iter().any(|t| t.to_lowercase() == tag) {
@@ -212,6 +226,7 @@ pub struct ScannedRecord {
     pub category: String,
     pub file_type: String,
     pub pack: String,
+    pub source: String,
     pub tags: Vec<String>,
     pub description: String,
     pub licenses: Vec<String>,
@@ -247,15 +262,16 @@ pub async fn upsert_scanned(pool: &SqlitePool, rec: &ScannedRecord) -> Result<()
     sqlx::query(
         r#"
         INSERT INTO assets (
-            id, rel_path, original_name, title, category, file_type, pack,
+            id, rel_path, original_name, title, category, file_type, pack, source,
             tags_json, description, licenses_json, source_url, size, sha256, mtime,
             metadata_edited, extra_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 0, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 0, ?)
         ON CONFLICT(rel_path) DO UPDATE SET
             original_name = excluded.original_name,
             category = excluded.category,
             file_type = excluded.file_type,
             pack = excluded.pack,
+            source = excluded.source,
             size = excluded.size,
             sha256 = excluded.sha256,
             mtime = excluded.mtime,
@@ -273,6 +289,7 @@ pub async fn upsert_scanned(pool: &SqlitePool, rec: &ScannedRecord) -> Result<()
     .bind(&rec.category)
     .bind(&rec.file_type)
     .bind(&rec.pack)
+    .bind(&rec.source)
     .bind(&tags_json)
     .bind(&rec.description)
     .bind(&licenses_json)
@@ -407,21 +424,24 @@ pub async fn list_tags(pool: &SqlitePool) -> Result<Vec<TagCount>, sqlx::Error> 
 }
 
 pub async fn stats(pool: &SqlitePool) -> Result<LibraryStats, sqlx::Error> {
-    let rows = sqlx::query("SELECT category, file_type, pack, size FROM assets")
+    let rows = sqlx::query("SELECT category, file_type, pack, source, size FROM assets")
         .fetch_all(pool)
         .await?;
     let mut by_category = BTreeMap::new();
     let mut by_file_type = BTreeMap::new();
     let mut by_pack = BTreeMap::new();
+    let mut by_source = BTreeMap::new();
     let mut total_bytes = 0i64;
     for r in &rows {
         let cat: String = r.get("category");
         let ft: String = r.get("file_type");
         let pk: String = r.get("pack");
+        let src: String = r.try_get("source").unwrap_or_else(|_| "local".to_string());
         let sz: i64 = r.get("size");
         *by_category.entry(cat).or_insert(0) += 1;
         *by_file_type.entry(ft).or_insert(0) += 1;
         *by_pack.entry(pk).or_insert(0) += 1;
+        *by_source.entry(src).or_insert(0) += 1;
         total_bytes += sz;
     }
     Ok(LibraryStats {
@@ -430,5 +450,6 @@ pub async fn stats(pool: &SqlitePool) -> Result<LibraryStats, sqlx::Error> {
         by_category,
         by_file_type,
         by_pack,
+        by_source,
     })
 }

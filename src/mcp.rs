@@ -67,6 +67,7 @@ fn tool_definitions() -> Value {
                     "category": { "type": "string", "default": "" },
                     "tag": { "type": "string", "default": "" },
                     "pack": { "type": "string", "default": "" },
+                    "source": { "type": "string", "default": "" },
                     "file_type": { "type": "string", "default": "" },
                     "limit": { "type": "integer", "default": 25 }
                 }
@@ -160,6 +161,7 @@ async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Value, (
                 tag: args.get("tag").and_then(Value::as_str).map(str::to_string),
                 file_type: args.get("file_type").and_then(Value::as_str).map(str::to_string),
                 pack: args.get("pack").and_then(Value::as_str).map(str::to_string),
+                source: args.get("source").and_then(Value::as_str).map(str::to_string),
                 limit: args.get("limit").and_then(Value::as_u64).map(|n| n as usize),
                 offset: Some(0),
             };
@@ -302,6 +304,7 @@ async fn call_tool(state: &AppState, name: &str, args: Value) -> Result<Value, (
                     tag: None,
                     file_type: None,
                     pack: None,
+                    source: None,
                     limit: Some(10),
                     offset: Some(0),
                 },
