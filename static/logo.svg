@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#161b22"/>
+      <stop offset="100%" stop-color="#090d12"/>
+    </linearGradient>
+    <linearGradient id="topFace" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2c384a"/>
+      <stop offset="100%" stop-color="#1c2430"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f2836"/>
+      <stop offset="100%" stop-color="#121821"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19212c"/>
+      <stop offset="100%" stop-color="#0e131a"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#79c0ff"/>
+      <stop offset="100%" stop-color="#1f6feb"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app icon backdrop -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#2c3543" stroke-width="4"/>
+
+  <!-- Subtle isometric grid lines -->
+  <g stroke="#212936" stroke-width="2" opacity="0.6">
+    <line x1="96" y1="340" x2="256" y2="432"/>
+    <line x1="416" y1="340" x2="256" y2="432"/>
+  </g>
+
+  <!-- Isometric Vault Cube -->
+  <polygon points="256,104 396,184 256,264 116,184" fill="url(#topFace)" stroke="url(#glow)" stroke-width="5" stroke-linejoin="round"/>
+  <polygon points="116,184 256,264 256,416 116,336" fill="url(#leftFace)" stroke="#388bfd" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="396,184 256,264 256,416 396,336" fill="url(#rightFace)" stroke="#388bfd" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Inner wireframe diamond on top face -->
+  <polygon points="256,144 336,190 256,236 176,190" fill="none" stroke="#58a6ff" stroke-width="3" opacity="0.7"/>
+
+  <!-- Vault lock dial on right face -->
+  <g transform="translate(326, 298) skewY(-29)">
+    <circle cx="0" cy="0" r="34" fill="#0d1117" stroke="#58a6ff" stroke-width="5"/>
+    <circle cx="0" cy="0" r="14" fill="#1f6feb"/>
+    <line x1="0" y1="-34" x2="0" y2="-20" stroke="#79c0ff" stroke-width="4" stroke-linecap="round"/>
+    <line x1="0" y1="20" x2="0" y2="34" stroke="#79c0ff" stroke-width="4" stroke-linecap="round"/>
+    <line x1="-34" y1="0" x2="-20" y2="0" stroke="#79c0ff" stroke-width="4" stroke-linecap="round"/>
+    <line x1="20" y1="0" x2="34" y2="0" stroke="#79c0ff" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Asset waveform / bar accent on left face -->
+  <g stroke="#3fb950" stroke-width="6" stroke-linecap="round">
+    <line x1="156" y1="278" x2="156" y2="306"/>
+    <line x1="176" y1="268" x2="176" y2="324"/>
+    <line x1="196" y1="292" x2="196" y2="328"/>
+    <line x1="216" y1="286" x2="216" y2="344"/>
+  </g>
+</svg>

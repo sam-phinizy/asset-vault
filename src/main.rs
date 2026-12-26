@@ -28,6 +28,7 @@ pub struct AppState {
 }
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
+const LOGO_SVG: &str = include_str!("../static/logo.svg");
 
 #[tokio::main]
 async fn main() {
@@ -71,6 +72,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(serve_index))
+        .route("/logo.svg", get(serve_logo))
         .route("/api/health", get(health))
         .route("/api/stats", get(get_stats))
         .route("/api/tags", get(get_tags))
@@ -94,6 +96,13 @@ async fn main() {
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn serve_logo() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        LOGO_SVG,
+    )
 }
 
 async fn health() -> Json<serde_json::Value> {
