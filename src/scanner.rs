@@ -24,7 +24,7 @@ pub struct ScanReport {
 
 pub fn classify_ext(ext: &str) -> Option<&'static str> {
     match ext {
-        "glb" | "gltf" | "fbx" | "blend" | "obj" => Some("model"),
+        "glb" | "gltf" | "fbx" | "blend" | "obj" | "stl" | "3mf" => Some("model"),
         "tscn" => Some("scene"),
         "wav" | "mp3" | "ogg" | "flac" => Some("audio"),
         "png" | "jpg" | "jpeg" | "webp" | "svg" => Some("texture"),
