@@ -7,6 +7,7 @@ Printable Heroes polite archival CLI.
 - Tracks downloaded files in manifest.json so re-runs only fetch new items
 - Throttles requests politely (--delay, default 2.5s) and backs off on 429/5xx
 """
+from __future__ import annotations
 import argparse
 import csv
 import json
