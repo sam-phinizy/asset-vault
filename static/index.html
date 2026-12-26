@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asset Vault</title>
+  <style>
+    :root {
+      --bg: #0d1117; --panel: #161b22; --panel-2: #1f2630; --border: #2c3543;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --accent-2: #3fb950;
+      --warn: #d29922; --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      position: sticky; top: 0; z-index: 20; background: rgba(13, 17, 23, 0.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    }
+    .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+    .brand span { color: var(--accent); }
+    .search-box { flex: 1; min-width: 220px; display: flex; gap: 8px; }
+    input, select, textarea {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 11px; font-size: 0.9rem; outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .search-box input { width: 100%; }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 13px; font-size: 0.85rem; font-weight: 500; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    button.primary:hover { background: #388bfd; }
+    .tabs { display: flex; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; align-items: center; }
+    .tab { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; cursor: pointer; border: 1px solid transparent; color: var(--muted); }
+    .tab.active { background: rgba(88, 166, 255, 0.14); color: var(--accent); border-color: rgba(88, 166, 255, 0.4); }
+    .stats-bar { margin-left: auto; font-size: 0.8rem; color: var(--muted); }
+    .layout { display: grid; grid-template-columns: 1fr; min-height: calc(100vh - 108px); }
+    .layout.with-drawer { grid-template-columns: 1fr 440px; }
+    @media (max-width: 960px) { .layout.with-drawer { grid-template-columns: 1fr; } }
+    .grid {
+      padding: 18px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; align-content: start;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+      cursor: pointer; transition: transform 0.12s ease, border-color 0.12s ease; display: flex; flex-direction: column;
+    }
+    .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .thumb {
+      height: 132px; background: #0b0f14; display: flex; align-items: center; justify-content: center;
+      position: relative; overflow: hidden; border-bottom: 1px solid var(--border);
+    }
+    .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .thumb .badge {
+      position: absolute; top: 8px; left: 8px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+      padding: 2px 7px; border-radius: 6px; background: rgba(13, 17, 23, 0.85); border: 1px solid var(--border); color: var(--muted);
+    }
+    .thumb .ext {
+      position: absolute; top: 8px; right: 8px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+      padding: 2px 7px; border-radius: 6px; background: rgba(88, 166, 255, 0.16); color: var(--accent);
+    }
+    .thumb .icon { font-size: 2rem; opacity: 0.7; }
+    .card-body { padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .card-title { font-size: 0.9rem; font-weight: 600; line-height: 1.3; word-break: break-word; }
+    .card-meta { font-size: 0.75rem; color: var(--muted); display: flex; justify-content: space-between; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; padding-top: 4px; }
+    .tag { font-size: 0.7rem; padding: 2px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+    .drawer {
+      border-left: 1px solid var(--border); background: var(--panel); padding: 18px; display: flex; flex-direction: column; gap: 14px;
+      position: sticky; top: 58px; max-height: calc(100vh - 58px); overflow-y: auto;
+    }
+    .drawer-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .drawer-header h2 { margin: 0; font-size: 1.05rem; word-break: break-word; }
+    .preview-box {
+      width: 100%; height: 280px; background: #090d12; border: 1px solid var(--border); border-radius: var(--radius);
+      display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+    }
+    .preview-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .preview-controls { position: absolute; bottom: 8px; right: 8px; display: flex; gap: 6px; z-index: 5; }
+    .preview-controls button { padding: 4px 8px; font-size: 0.72rem; background: rgba(22, 27, 34, 0.85); }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 0.76rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 0.8rem; background: var(--bg); padding: 10px; border-radius: 8px; border: 1px solid var(--border); }
+    .kv div span { display: block; color: var(--muted); font-size: 0.7rem; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); display: none; align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; width: min(460px, 92vw); display: flex; flex-direction: column; gap: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">📦 <span>Asset Vault</span></div>
+    <div class="search-box">
+      <input id="q" type="search" placeholder="Search models, audio, textures, tags..." />
+    </div>
+    <select id="packSelect"><option value="">All Packs</option></select>
+    <button id="rescanBtn">Rescan</button>
+    <button id="openUploadBtn" class="primary">Upload</button>
+  </header>
+
+  <div class="tabs">
+    <div class="tab active" data-cat="">All</div>
+    <div class="tab" data-cat="model">3D Models</div>
+    <div class="tab" data-cat="audio">Audio</div>
+    <div class="tab" data-cat="texture">2D / Textures</div>
+    <div class="tab" data-cat="shader">Shaders</div>
+    <div class="stats-bar" id="statsBar">Loading...</div>
+  </div>
+
+  <div class="layout" id="layout">
+    <div class="grid" id="grid"></div>
+    <aside class="drawer" id="drawer" style="display:none"></aside>
+  </div>
+
+  <div class="modal-backdrop" id="uploadModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Upload Asset</strong>
+        <button id="closeUploadBtn">✕</button>
+      </div>
+      <div class="field"><label>File</label><input id="upFile" type="file" /></div>
+      <div class="field"><label>Pack Folder</label><input id="upPack" type="text" value="uploads" /></div>
+      <div class="field"><label>Title (optional)</label><input id="upTitle" type="text" /></div>
+      <div class="field"><label>Tags (comma-separated)</label><input id="upTags" type="text" placeholder="sci-fi, prop, glb" /></div>
+      <div class="field"><label>Description</label><textarea id="upDesc" rows="2"></textarea></div>
+      <button id="doUploadBtn" class="primary">Upload to Library</button>
+      <div id="uploadStatus" style="font-size:0.82rem;color:var(--muted)"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://esm.sh/three@0.170.0';
+    import { OrbitControls } from 'https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js';
+    import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+    import { FBXLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/FBXLoader.js';
+
+    const state = { q: '', category: '', pack: '', tag: '', assets: [], selected: null, threeCleanup: null };
+
+    const $ = id => document.getElementById(id);
+    const fmtSize = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`;
+
+    async function loadStats() {
+      const s = await fetch('/api/stats').then(r => r.json());
+      $('statsBar').textContent = `${s.total.toLocaleString()} assets · ${(s.totalBytes / 1073741824).toFixed(2)} GB`;
+      const sel = $('packSelect');
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">All Packs</option>' + Object.keys(s.byPack).sort().map(p => `<option value="${p}">${p} (${s.byPack[p]})</option>`).join('');
+      sel.value = cur;
+    }
+
+    async function loadAssets() {
+      const params = new URLSearchParams();
+      if (state.q) params.set('q', state.q);
+      if (state.category) params.set('category', state.category);
+      if (state.pack) params.set('pack', state.pack);
+      if (state.tag) params.set('tag', state.tag);
+      params.set('limit', '240');
+      const data = await fetch('/api/assets?' + params.toString()).then(r => r.json());
+      state.assets = data.assets;
+      renderGrid(data.total);
+    }
+
+    function renderGrid(total) {
+      const g = $('grid');
+      if (!state.assets.length) {
+        g.innerHTML = '<div style="color:var(--muted);padding:20px;">No assets found.</div>';
+        return;
+      }
+      g.innerHTML = state.assets.map(a => {
+        let thumb = '<div class="icon">📦</div>';
+        if (a.category === 'texture') thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
+        else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
+        else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
+        else if (a.category === 'shader') thumb = '<div class="icon">✨</div>';
+        const tags = a.tags.slice(0, 4).map(t => `<span class="tag">${t}</span>`).join('');
+        const selClass = state.selected?.id === a.id ? 'selected' : '';
+        return `
+          <div class="card ${selClass}" data-id="${a.id}">
+            <div class="thumb">${thumb}<span class="badge">${a.category}</span><span class="ext">${a.fileType}</span></div>
+            <div class="card-body">
+              <div class="card-title">${escapeHtml(a.title)}</div>
+              <div class="card-meta"><span>${escapeHtml(a.pack)}</span><span>${fmtSize(a.size)}</span></div>
+              <div class="tag-row">${tags}</div>
+            </div>
+          </div>`;
+      }).join('');
+      g.querySelectorAll('.card').forEach(el => {
+        el.onclick = () => selectAsset(state.assets.find(x => x.id === el.dataset.id));
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function selectAsset(a) {
+      if (!a) return;
+      state.selected = a;
+      if (state.threeCleanup) { state.threeCleanup(); state.threeCleanup = null; }
+      $('layout').classList.add('with-drawer');
+      const d = $('drawer');
+      d.style.display = 'flex';
+
+      const extraRows = Object.entries(a.extra || {}).map(([k, v]) => `<div><span>${escapeHtml(k)}</span>${escapeHtml(String(v))}</div>`).join('');
+      d.innerHTML = `
+        <div class="drawer-header">
+          <h2>${escapeHtml(a.title)}</h2>
+          <button id="closeDrawer">✕</button>
+        </div>
+        <div class="preview-box" id="previewBox"></div>
+        <div class="kv">
+          <div><span>File</span>${escapeHtml(a.originalName)}</div>
+          <div><span>Size</span>${fmtSize(a.size)}</div>
+          <div><span>Pack</span>${escapeHtml(a.pack)}</div>
+          <div><span>License</span>${escapeHtml((a.licenses||[]).join(', '))}</div>
+          ${extraRows}
+        </div>
+        <div class="field"><label>Title</label><input id="edTitle" value="${escapeHtml(a.title)}" /></div>
+        <div class="field"><label>Tags (comma-separated)</label><input id="edTags" value="${escapeHtml((a.tags||[]).join(', '))}" /></div>
+        <div class="field"><label>Description</label><textarea id="edDesc" rows="3">${escapeHtml(a.description||'')}</textarea></div>
+        <div class="field"><label>Licenses</label><input id="edLic" value="${escapeHtml((a.licenses||[]).join(', '))}" /></div>
+        <div class="actions">
+          <button id="saveMetaBtn" class="primary">Save Metadata</button>
+          <a href="${a.downloadUrl}" download><button type="button">Download</button></a>
+        </div>
+        <div id="saveStatus" style="font-size:0.8rem;color:var(--accent-2)"></div>
+      `;
+      $('closeDrawer').onclick = () => {
+        if (state.threeCleanup) { state.threeCleanup(); state.threeCleanup = null; }
+        d.style.display = 'none';
+        $('layout').classList.remove('with-drawer');
+        state.selected = null;
+      };
+      $('saveMetaBtn').onclick = async () => {
+        const payload = {
+          title: $('edTitle').value,
+          tags: $('edTags').value.split(',').map(s => s.trim()).filter(Boolean),
+          description: $('edDesc').value,
+          licenses: $('edLic').value.split(',').map(s => s.trim()).filter(Boolean),
+        };
+        const res = await fetch(`/api/assets/${a.id}`, {
+          method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        }).then(r => r.json());
+        if (res.asset) {
+          $('saveStatus').textContent = 'Saved!';
+          loadAssets();
+        }
+      };
+
+      renderPreview(a, $('previewBox'));
+    }
+
+    function renderPreview(a, box) {
+      if (a.category === 'texture') {
+        box.innerHTML = `<img src="${a.fileUrl}" alt="">`;
+      } else if (a.category === 'audio') {
+        box.innerHTML = `<audio controls autoplay src="${a.fileUrl}" style="width:90%"></audio>`;
+      } else if (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) {
+        mount3D(a.fileUrl, a.fileType, box);
+      } else {
+        box.innerHTML = `<div style="color:var(--muted);font-size:0.85rem;">Preview not available for .${a.fileType}</div>`;
+      }
+    }
+
+    function mount3D(url, ext, box) {
+      box.innerHTML = '<div class="preview-controls"><button id="wireBtn">Wireframe</button></div>';
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x090d12);
+      const camera = new THREE.PerspectiveCamera(45, box.clientWidth / box.clientHeight, 0.01, 1000);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(box.clientWidth, box.clientHeight);
+      box.appendChild(renderer.domElement);
+
+      scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+      const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+      dir.position.set(5, 10, 7);
+      scene.add(dir);
+      scene.add(new THREE.GridHelper(10, 10, 0x2c3543, 0x1a2029));
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+
+      let rootObj = null;
+      let wireframe = false;
+      $('wireBtn').onclick = () => {
+        wireframe = !wireframe;
+        if (rootObj) rootObj.traverse(o => { if (o.isMesh && o.material) { const mats = Array.isArray(o.material) ? o.material : [o.material]; mats.forEach(m => m.wireframe = wireframe); } });
+      };
+
+      const fitObject = obj => {
+        rootObj = obj;
+        scene.add(obj);
+        const b = new THREE.Box3().setFromObject(obj);
+        const size = b.getSize(new THREE.Vector3()).length() || 1;
+        const center = b.getCenter(new THREE.Vector3());
+        controls.target.copy(center);
+        camera.position.copy(center).add(new THREE.Vector3(size * 0.9, size * 0.6, size * 0.9));
+        controls.update();
+      };
+
+      if (ext === 'fbx') {
+        new FBXLoader().load(url, fitObject, undefined, () => { box.innerHTML = '<div style="color:var(--muted)">Failed to load FBX</div>'; });
+      } else {
+        new GLTFLoader().load(url, g => fitObject(g.scene), undefined, () => { box.innerHTML = '<div style="color:var(--muted)">Failed to load glTF</div>'; });
+      }
+
+      let raf = 0;
+      const tick = () => { raf = requestAnimationFrame(tick); controls.update(); renderer.render(scene, camera); };
+      tick();
+      state.threeCleanup = () => { cancelAnimationFrame(raf); renderer.dispose(); };
+    }
+
+    let timer = null;
+    $('q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; loadAssets(); }, 180); };
+    $('packSelect').onchange = e => { state.pack = e.target.value; loadAssets(); };
+    document.querySelectorAll('.tab').forEach(t => {
+      t.onclick = () => {
+        document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        state.category = t.dataset.cat;
+        loadAssets();
+      };
+    });
+    $('rescanBtn').onclick = async () => {
+      $('rescanBtn').textContent = 'Scanning...';
+      await fetch('/api/rescan', { method: 'POST' });
+      $('rescanBtn').textContent = 'Rescan';
+      await loadStats();
+      await loadAssets();
+    };
+    $('openUploadBtn').onclick = () => $('uploadModal').classList.add('open');
+    $('closeUploadBtn').onclick = () => $('uploadModal').classList.remove('open');
+    $('doUploadBtn').onclick = async () => {
+      const f = $('upFile').files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append('file', f);
+      fd.append('pack', $('upPack').value || 'uploads');
+      fd.append('title', $('upTitle').value);
+      fd.append('tags', $('upTags').value);
+      fd.append('description', $('upDesc').value);
+      $('uploadStatus').textContent = 'Uploading...';
+      const res = await fetch('/api/assets', { method: 'POST', body: fd }).then(r => r.json());
+      if (res.asset) {
+        $('uploadStatus').textContent = `Uploaded: ${res.asset.title}`;
+        await loadStats();
+        await loadAssets();
+      } else {
+        $('uploadStatus').textContent = res.error || 'Upload failed';
+      }
+    };
+
+    loadStats();
+    loadAssets();
+  </script>
+</body>
+</html>
