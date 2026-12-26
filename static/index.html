@@ -107,6 +107,7 @@
   <div class="tabs">
     <div class="tab active" data-cat="">All</div>
     <div class="tab" data-cat="model">3D Models</div>
+    <div class="tab" data-cat="scene">Scenes (.tscn)</div>
     <div class="tab" data-cat="audio">Audio</div>
     <div class="tab" data-cat="texture">2D / Textures</div>
     <div class="tab" data-cat="shader">Shaders</div>
@@ -171,8 +172,10 @@
         }
         try {
           const obj = await new Promise((resolve, reject) => {
-            if (asset.fileType === 'fbx') fbxLoader.load(asset.fileUrl, resolve, undefined, reject);
-            else gltfLoader.load(asset.fileUrl, g => resolve(g.scene), undefined, reject);
+            const mUrl = asset.previewUrl || asset.fileUrl;
+            const mExt = asset.previewExt || asset.fileType;
+            if (mExt === 'fbx') fbxLoader.load(mUrl, resolve, undefined, reject);
+            else gltfLoader.load(mUrl, g => resolve(g.scene), undefined, reject);
           });
           const renderer = getThumbRenderer();
           const scene = new THREE.Scene();
@@ -266,10 +269,16 @@
       }
       g.innerHTML = state.assets.map(a => {
         let thumb = '<div class="icon">📦</div>';
-        const is3d = a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType);
+        const previewPath = a.extra?.previewModelPath;
+        if (previewPath) {
+          a.previewUrl = '/files/' + previewPath.split('/').map(encodeURIComponent).join('/');
+          a.previewExt = previewPath.toLowerCase().endsWith('.glb') ? 'glb' : 'gltf';
+        }
+        const is3d = (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) || Boolean(previewPath);
         if (a.category === 'texture') thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
         else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
+        else if (a.category === 'scene') thumb = '<div class="icon">🎬</div>';
         else if (a.category === 'shader') thumb = '<div class="icon">✨</div>';
         const tags = a.tags.slice(0, 4).map(t => `<span class="tag">${t}</span>`).join('');
         const selClass = state.selected?.id === a.id ? 'selected' : '';
@@ -357,6 +366,8 @@
         box.innerHTML = `<audio controls autoplay src="${a.fileUrl}" style="width:90%"></audio>`;
       } else if (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) {
         mount3D(a.fileUrl, a.fileType, box);
+      } else if (a.previewUrl) {
+        mount3D(a.previewUrl, a.previewExt, box);
       } else {
         box.innerHTML = `<div style="color:var(--muted);font-size:0.85rem;">Preview not available for .${a.fileType}</div>`;
       }

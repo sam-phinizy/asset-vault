@@ -25,6 +25,7 @@ pub struct ScanReport {
 pub fn classify_ext(ext: &str) -> Option<&'static str> {
     match ext {
         "glb" | "gltf" | "fbx" | "blend" | "obj" => Some("model"),
+        "tscn" => Some("scene"),
         "wav" | "mp3" | "ogg" | "flac" => Some("audio"),
         "png" | "jpg" | "jpeg" | "webp" | "svg" => Some("texture"),
         "gdshader" | "glsl" | "wgsl" => Some("shader"),
@@ -152,7 +153,7 @@ pub fn build_record(
     let pack = detect_pack(&parts);
     let title = clean_title(&stem);
     let sha256 = hash_file(path);
-    let extra = extract_extra(path, ext, category);
+    let extra = extract_extra(path, rel_path, ext, category);
     let (tags, description, licenses) = enrich_metadata(&title, &original_name, &parts, &pack, ext, category);
 
     ScannedRecord {
@@ -198,7 +199,7 @@ fn hash_file(path: &Path) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn extract_extra(path: &Path, ext: &str, category: &str) -> serde_json::Value {
+fn extract_extra(path: &Path, rel_path: &str, ext: &str, category: &str) -> serde_json::Value {
     match category {
         "model" if ext == "gltf" || ext == "glb" => {
             if let Ok(doc) = gltf::Gltf::open(path) {
@@ -241,6 +242,61 @@ fn extract_extra(path: &Path, ext: &str, category: &str) -> serde_json::Value {
                     "channels": spec.channels,
                     "bitsPerSample": spec.bits_per_sample,
                     "durationMs": duration_ms,
+                });
+            }
+        }
+        "scene" if ext == "tscn" => {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                let mut nodes = 0usize;
+                let mut ext_resources = 0usize;
+                let mut root_type = String::new();
+                let mut preview_model_rel: Option<String> = None;
+
+                // Pack root prefix in rel_path (e.g. "3d/environments/POLY_SciFiSandbox")
+                let parts: Vec<&str> = rel_path.split('/').collect();
+                let pack_prefix = if parts.len() >= 3 {
+                    parts[..3].join("/")
+                } else {
+                    String::new()
+                };
+
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("[node ") {
+                        nodes += 1;
+                        if root_type.is_empty()
+                            && let Some(idx) = trimmed.find("type=\"")
+                        {
+                            let rest = &trimmed[idx + 6..];
+                            if let Some(end) = rest.find('"') {
+                                root_type = rest[..end].to_string();
+                            }
+                        }
+                    } else if trimmed.starts_with("[ext_resource ") {
+                        ext_resources += 1;
+                        if preview_model_rel.is_none()
+                            && let Some(idx) = trimmed.find("path=\"res://")
+                        {
+                            let rest = &trimmed[idx + 12..];
+                            if let Some(end) = rest.find('"') {
+                                let res_rel = &rest[..end];
+                                let lower = res_rel.to_lowercase();
+                                if lower.ends_with(".gltf") || lower.ends_with(".glb") {
+                                    preview_model_rel = Some(if pack_prefix.is_empty() {
+                                        res_rel.to_string()
+                                    } else {
+                                        format!("{pack_prefix}/{res_rel}")
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                return json!({
+                    "rootType": root_type,
+                    "nodes": nodes,
+                    "extResources": ext_resources,
+                    "previewModelPath": preview_model_rel,
                 });
             }
         }
