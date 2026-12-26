@@ -31,15 +31,19 @@ def slugify(text: str) -> str:
     return s[:80] or "unnamed"
 
 
+def strip_bearer(raw: str) -> str:
+    return re.sub(r"^Bearer(?:%20|\s)+", "", raw.strip()).strip()
+
+
 def load_token(cli_token: str | None) -> str:
     if cli_token:
-        return cli_token.strip().removeprefix("Bearer ").removeprefix("Bearer%20").strip()
+        return strip_bearer(cli_token)
     env = os.environ.get("PH_TOKEN", "").strip()
     if env:
-        return env.removeprefix("Bearer ").removeprefix("Bearer%20").strip()
+        return strip_bearer(env)
     path = Path.home() / ".printableheroes-token"
     if path.exists():
-        return path.read_text().strip().removeprefix("Bearer ").removeprefix("Bearer%20").strip()
+        return strip_bearer(path.read_text())
     raise SystemExit("No token found. Pass --token, set PH_TOKEN, or write ~/.printableheroes-token")
 
 
