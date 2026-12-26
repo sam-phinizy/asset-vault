@@ -140,6 +140,98 @@
     import { FBXLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/FBXLoader.js';
 
     const state = { q: '', category: '', pack: '', tag: '', assets: [], selected: null, threeCleanup: null };
+    const thumbCache = new Map();
+    const thumbQueue = [];
+    let thumbBusy = false;
+    let sharedThumbRenderer = null;
+    let thumbObserver = null;
+
+    function getThumbRenderer() {
+      if (!sharedThumbRenderer) {
+        sharedThumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+        sharedThumbRenderer.setSize(260, 148);
+        sharedThumbRenderer.setPixelRatio(1);
+      }
+      return sharedThumbRenderer;
+    }
+
+    async function processThumbQueue() {
+      if (thumbBusy) return;
+      thumbBusy = true;
+      const gltfLoader = new GLTFLoader();
+      const fbxLoader = new FBXLoader();
+
+      while (thumbQueue.length > 0) {
+        const { asset, thumbEl } = thumbQueue.shift();
+        if (!document.body.contains(thumbEl)) continue;
+        if (thumbCache.has(asset.id)) {
+          applyThumbImg(thumbEl, thumbCache.get(asset.id));
+          continue;
+        }
+        try {
+          const obj = await new Promise((resolve, reject) => {
+            if (asset.fileType === 'fbx') fbxLoader.load(asset.fileUrl, resolve, undefined, reject);
+            else gltfLoader.load(asset.fileUrl, g => resolve(g.scene), undefined, reject);
+          });
+          const renderer = getThumbRenderer();
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x0b0f14);
+          scene.add(new THREE.AmbientLight(0xffffff, 1.25));
+          const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+          dir.position.set(4, 8, 6);
+          scene.add(dir);
+          scene.add(obj);
+
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = box.getSize(new THREE.Vector3()).length() || 1;
+          const center = box.getCenter(new THREE.Vector3());
+          const cam = new THREE.PerspectiveCamera(40, 260 / 148, 0.01, 1000);
+          cam.position.copy(center).add(new THREE.Vector3(size * 0.85, size * 0.55, size * 0.85));
+          cam.lookAt(center);
+
+          renderer.render(scene, cam);
+          const dataUrl = renderer.domElement.toDataURL('image/webp', 0.82);
+          thumbCache.set(asset.id, dataUrl);
+          applyThumbImg(thumbEl, dataUrl);
+        } catch (e) {
+          // Keep fallback icon on parse failure
+        }
+      }
+      thumbBusy = false;
+    }
+
+    function applyThumbImg(thumbEl, dataUrl) {
+      const icon = thumbEl.querySelector('.icon');
+      if (icon) icon.remove();
+      let img = thumbEl.querySelector('img.model-thumb');
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'model-thumb';
+        img.alt = '';
+        thumbEl.prepend(img);
+      }
+      img.src = dataUrl;
+    }
+
+    function observeModelThumbs() {
+      if (thumbObserver) thumbObserver.disconnect();
+      thumbObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target;
+          thumbObserver.unobserve(el);
+          const asset = state.assets.find(x => x.id === el.dataset.id);
+          if (!asset) continue;
+          if (thumbCache.has(asset.id)) {
+            applyThumbImg(el, thumbCache.get(asset.id));
+          } else {
+            thumbQueue.push({ asset, thumbEl: el });
+            processThumbQueue();
+          }
+        }
+      }, { rootMargin: '120px' });
+      document.querySelectorAll('.thumb[data-model="1"]').forEach(el => thumbObserver.observe(el));
+    }
 
     const $ = id => document.getElementById(id);
     const fmtSize = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`;
@@ -173,6 +265,7 @@
       }
       g.innerHTML = state.assets.map(a => {
         let thumb = '<div class="icon">📦</div>';
+        const is3d = a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType);
         if (a.category === 'texture') thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
         else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
@@ -181,7 +274,7 @@
         const selClass = state.selected?.id === a.id ? 'selected' : '';
         return `
           <div class="card ${selClass}" data-id="${a.id}">
-            <div class="thumb">${thumb}<span class="badge">${a.category}</span><span class="ext">${a.fileType}</span></div>
+            <div class="thumb" data-id="${a.id}" ${is3d ? 'data-model="1"' : ''}>${thumb}<span class="badge">${a.category}</span><span class="ext">${a.fileType}</span></div>
             <div class="card-body">
               <div class="card-title">${escapeHtml(a.title)}</div>
               <div class="card-meta"><span>${escapeHtml(a.pack)}</span><span>${fmtSize(a.size)}</span></div>
@@ -192,6 +285,7 @@
       g.querySelectorAll('.card').forEach(el => {
         el.onclick = () => selectAsset(state.assets.find(x => x.id === el.dataset.id));
       });
+      observeModelThumbs();
     }
 
     function escapeHtml(s) {
