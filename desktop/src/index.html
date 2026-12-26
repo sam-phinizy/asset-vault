@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asset Vault</title>
+  <style>
+    :root {
+      --bg: #0d1117; --panel: #161b22; --panel-2: #1f2630; --border: #2c3543;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --accent-2: #3fb950;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      position: sticky; top: 0; z-index: 20; background: rgba(13, 17, 23, 0.94); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    }
+    .brand { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+    .brand span { color: var(--accent); }
+    .search-box { flex: 1; min-width: 200px; }
+    input, select, textarea {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 10px; font-size: 0.85rem; outline: none; width: 100%;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 12px; font-size: 0.82rem; font-weight: 500; cursor: pointer; white-space: nowrap;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .tabs { display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--panel); align-items: center; flex-wrap: wrap; }
+    .tab { padding: 5px 11px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; color: var(--muted); border: 1px solid transparent; }
+    .tab.active { background: rgba(88, 166, 255, 0.14); color: var(--accent); border-color: rgba(88, 166, 255, 0.4); }
+    .stats-bar { margin-left: auto; font-size: 0.78rem; color: var(--muted); }
+    .layout { display: grid; grid-template-columns: 1fr; min-height: calc(100vh - 96px); }
+    .layout.with-drawer { grid-template-columns: 1fr 430px; }
+    .grid { padding: 14px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; align-content: start; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+      cursor: pointer; transition: transform 0.1s ease, border-color 0.1s ease; display: flex; flex-direction: column;
+    }
+    .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .thumb { height: 124px; background: #0b0f14; display: flex; align-items: center; justify-content: center; position: relative; border-bottom: 1px solid var(--border); }
+    .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .thumb .badge { position: absolute; top: 6px; left: 6px; font-size: 0.68rem; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; background: rgba(13,17,23,0.85); color: var(--muted); }
+    .thumb .ext { position: absolute; top: 6px; right: 6px; font-size: 0.68rem; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; background: rgba(88,166,255,0.16); color: var(--accent); }
+    .thumb .icon { font-size: 1.8rem; opacity: 0.7; }
+    .card-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; }
+    .card-title { font-size: 0.86rem; font-weight: 600; word-break: break-word; }
+    .card-meta { font-size: 0.73rem; color: var(--muted); display: flex; justify-content: space-between; }
+    .drawer { border-left: 1px solid var(--border); background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 54px; max-height: calc(100vh - 54px); overflow-y: auto; }
+    .preview-box { width: 100%; height: 250px; background: #090d12; border: 1px solid var(--border); border-radius: var(--radius); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .preview-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">📦 <span>Asset Vault</span></div>
+    <div class="search-box"><input id="q" type="search" placeholder="Search assets..." /></div>
+    <select id="packSelect" style="width:180px"><option value="">All Packs</option></select>
+    <button id="godotProjBtn">Godot Project: None</button>
+  </header>
+  <div class="tabs">
+    <div class="tab active" data-cat="">All</div>
+    <div class="tab" data-cat="model">3D Models</div>
+    <div class="tab" data-cat="audio">Audio</div>
+    <div class="tab" data-cat="texture">2D / Textures</div>
+    <div class="tab" data-cat="shader">Shaders</div>
+    <div class="stats-bar" id="statsBar">Loading...</div>
+  </div>
+  <div class="layout" id="layout">
+    <div class="grid" id="grid"></div>
+    <aside class="drawer" id="drawer" style="display:none"></aside>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://esm.sh/three@0.170.0';
+    import { OrbitControls } from 'https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js';
+    import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+    import { FBXLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/FBXLoader.js';
+
+    const API_BASE = 'https://assets.lofwyr.net';
+    const invoke = window.__TAURI__?.core?.invoke;
+    const state = { q: '', category: '', pack: '', assets: [], selected: null, godotDir: localStorage.getItem('godotDir') || '', threeCleanup: null };
+
+    const $ = id => document.getElementById(id);
+    const fmtSize = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`;
+    const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    function updateGodotBtn() {
+      const name = state.godotDir ? state.godotDir.split('/').pop() : 'None';
+      $('godotProjBtn').textContent = `Godot: ${name}`;
+    }
+    updateGodotBtn();
+
+    $('godotProjBtn').onclick = async () => {
+      if (!invoke) return;
+      const dir = await invoke('pick_godot_project');
+      if (dir) {
+        state.godotDir = dir;
+        localStorage.setItem('godotDir', dir);
+        updateGodotBtn();
+      }
+    };
+
+    async function loadStats() {
+      const s = await fetch(`${API_BASE}/api/stats`).then(r => r.json());
+      $('statsBar').textContent = `${s.total.toLocaleString()} assets · ${(s.totalBytes / 1073741824).toFixed(2)} GB`;
+      const sel = $('packSelect');
+      sel.innerHTML = '<option value="">All Packs</option>' + Object.keys(s.byPack).sort().map(p => `<option value="${p}">${p} (${s.byPack[p]})</option>`).join('');
+    }
+
+    async function loadAssets() {
+      const params = new URLSearchParams({ limit: '240' });
+      if (state.q) params.set('q', state.q);
+      if (state.category) params.set('category', state.category);
+      if (state.pack) params.set('pack', state.pack);
+      const data = await fetch(`${API_BASE}/api/assets?${params}`).then(r => r.json());
+      state.assets = data.assets;
+      $('grid').innerHTML = state.assets.map(a => {
+        const icon = a.category === 'texture' ? `<img src="${a.fileUrl}" loading="lazy">` : `<div class="icon">${a.category === 'audio' ? '🔊' : a.category === 'model' ? '🧊' : '✨'}</div>`;
+        return `<div class="card" data-id="${a.id}"><div class="thumb">${icon}<span class="badge">${a.category}</span><span class="ext">${a.fileType}</span></div><div class="card-body"><div class="card-title">${escapeHtml(a.title)}</div><div class="card-meta"><span>${escapeHtml(a.pack)}</span><span>${fmtSize(a.size)}</span></div></div></div>`;
+      }).join('');
+      $('grid').querySelectorAll('.card').forEach(el => {
+        el.onclick = () => selectAsset(state.assets.find(x => x.id === el.dataset.id));
+      });
+    }
+
+    function selectAsset(a) {
+      if (!a) return;
+      state.selected = a;
+      if (state.threeCleanup) { state.threeCleanup(); state.threeCleanup = null; }
+      $('layout').classList.add('with-drawer');
+      const d = $('drawer');
+      d.style.display = 'flex';
+      const canBlender = ['gltf', 'glb', 'fbx', 'blend', 'obj'].includes(a.fileType);
+      d.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:1rem">${escapeHtml(a.title)}</strong>
+          <button id="closeDrawer">✕</button>
+        </div>
+        <div class="preview-box" id="previewBox"></div>
+        <div class="actions">
+          ${canBlender ? '<button id="blenderBtn" class="primary">Open in Blender</button>' : ''}
+          <button id="godotImportBtn" class="primary">Import to Godot</button>
+        </div>
+        <div id="nativeStatus" style="font-size:0.8rem;color:var(--accent-2)"></div>
+        <div class="field"><label>Title</label><input id="edTitle" value="${escapeHtml(a.title)}" /></div>
+        <div class="field"><label>Tags</label><input id="edTags" value="${escapeHtml((a.tags||[]).join(', '))}" /></div>
+        <div class="field"><label>Description</label><textarea id="edDesc" rows="2">${escapeHtml(a.description||'')}</textarea></div>
+        <button id="saveMetaBtn">Save Metadata</button>
+      `;
+      $('closeDrawer').onclick = () => { d.style.display = 'none'; $('layout').classList.remove('with-drawer'); };
+
+      if (canBlender && $('blenderBtn')) {
+        $('blenderBtn').onclick = async () => {
+          $('nativeStatus').textContent = 'Opening in Blender...';
+          try {
+            $('nativeStatus').textContent = await invoke('open_in_blender', { fileUrl: a.fileUrl, relPath: a.relPath, fileType: a.fileType });
+          } catch (e) { $('nativeStatus').textContent = String(e); }
+        };
+      }
+      $('godotImportBtn').onclick = async () => {
+        if (!state.godotDir) {
+          const dir = await invoke('pick_godot_project');
+          if (!dir) return;
+          state.godotDir = dir;
+          localStorage.setItem('godotDir', dir);
+          updateGodotBtn();
+        }
+        $('nativeStatus').textContent = 'Importing to Godot...';
+        try {
+          $('nativeStatus').textContent = await invoke('import_to_godot', {
+            fileUrl: a.fileUrl, relPath: a.relPath, fileType: a.fileType, pack: a.pack, projectDir: state.godotDir, launchGodot: false
+          });
+        } catch (e) { $('nativeStatus').textContent = String(e); }
+      };
+
+      $('saveMetaBtn').onclick = async () => {
+        await fetch(`${API_BASE}/api/assets/${a.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: $('edTitle').value,
+            tags: $('edTags').value.split(',').map(s => s.trim()).filter(Boolean),
+            description: $('edDesc').value,
+          }),
+        });
+        $('nativeStatus').textContent = 'Metadata saved!';
+        loadAssets();
+      };
+
+      const box = $('previewBox');
+      if (a.category === 'texture') box.innerHTML = `<img src="${a.fileUrl}">`;
+      else if (a.category === 'audio') box.innerHTML = `<audio controls autoplay src="${a.fileUrl}" style="width:90%"></audio>`;
+      else if (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) {
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090d12);
+        const cam = new THREE.PerspectiveCamera(45, (box.clientWidth || 380) / 250, 0.01, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(box.clientWidth || 380, 250);
+        box.appendChild(renderer.domElement);
+        scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+        const dir = new THREE.DirectionalLight(0xffffff, 1.6); dir.position.set(5, 10, 7); scene.add(dir);
+        const controls = new OrbitControls(cam, renderer.domElement);
+        const fit = obj => {
+          scene.add(obj);
+          const b = new THREE.Box3().setFromObject(obj);
+          const sz = b.getSize(new THREE.Vector3()).length() || 1;
+          const c = b.getCenter(new THREE.Vector3());
+          controls.target.copy(c);
+          cam.position.copy(c).add(new THREE.Vector3(sz * 0.9, sz * 0.6, sz * 0.9));
+        };
+        if (a.fileType === 'fbx') new FBXLoader().load(a.fileUrl, fit);
+        else new GLTFLoader().load(a.fileUrl, g => fit(g.scene));
+        let raf = 0;
+        const tick = () => { raf = requestAnimationFrame(tick); controls.update(); renderer.render(scene, cam); };
+        tick();
+        state.threeCleanup = () => { cancelAnimationFrame(raf); renderer.dispose(); };
+      }
+    }
+
+    let timer = null;
+    $('q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; loadAssets(); }, 180); };
+    $('packSelect').onchange = e => { state.pack = e.target.value; loadAssets(); };
+    document.querySelectorAll('.tab').forEach(t => {
+      t.onclick = () => {
+        document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        state.category = t.dataset.cat;
+        loadAssets();
+      };
+    });
+
+    loadStats();
+    loadAssets();
+  </script>
+</body>
+</html>
