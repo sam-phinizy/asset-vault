@@ -125,6 +125,7 @@ pub async fn scan_library(pool: &SqlitePool, root: &Path) -> Result<ScanReport, 
         .await
         .map_err(|e| format!("Prune error: {e}"))?;
 
+    crate::preview::SCANNED.notify_one();
     Ok(ScanReport {
         scanned,
         added_or_updated,

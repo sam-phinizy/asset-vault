@@ -1,3 +1,4 @@
+mod preview;
 mod db;
 mod mcp;
 mod models;
@@ -23,6 +24,7 @@ use crate::models::{BulkTagPayload, SearchQuery, UpdateAssetPayload};
 
 pub struct AppState {
     pub pool: SqlitePool,
+    preview_dir: PathBuf,
     pub library_dir: PathBuf,
     pub public_url: String,
 }
@@ -56,10 +58,12 @@ async fn main() {
 
     let state = Arc::new(AppState {
         pool: pool.clone(),
+        preview_dir: PathBuf::from(&db_path).with_file_name("previews-v1"),
         library_dir: library_dir.clone(),
         public_url,
     });
 
+    tokio::spawn(preview::worker(state.clone()));
     // Initial background scan on startup
     let scan_state = state.clone();
     tokio::spawn(async move {
@@ -80,6 +84,7 @@ async fn main() {
         .route("/api/assets", get(list_assets).post(upload_asset))
         .route("/api/assets/bulk-tag", post(bulk_tag))
         .route("/api/assets/{id}", get(get_asset).patch(patch_asset))
+        .route("/preview/{id}/{hash}", get(preview::serve))
         .route("/files/{*path}", get(serve_file))
         .route("/mcp", post(mcp::handle_mcp))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
@@ -339,7 +344,7 @@ async fn serve_file(
         }
     }
     let full = state.library_dir.join(&safe_rel);
-    let Ok(bytes) = tokio::fs::read(&full).await else {
+    let Ok(file) = tokio::fs::File::open(&full).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -359,7 +364,10 @@ async fn serve_file(
             .to_string(),
     };
 
-    let mut resp = Response::new(Body::from(bytes));
+    let Ok(meta) = file.metadata().await else { return StatusCode::NOT_FOUND.into_response() };
+    if !meta.is_file() { return StatusCode::NOT_FOUND.into_response(); }
+    let mut resp = Response::new(Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 65536)));
+    resp.headers_mut().insert(header::CONTENT_LENGTH, meta.len().into());
     resp.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
@@ -371,4 +379,19 @@ async fn serve_file(
         resp.headers_mut().insert(header::CONTENT_DISPOSITION, val);
     }
     resp
+}
+
+#[test]
+fn previews_survive_source_unavailability_but_never_reuse_changed_content() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let src = dir.join("test.png");
+    image::RgbImage::new(800, 400).save(&src).unwrap();
+    let hash = "a".repeat(64);
+    let bytes = preview::cached(&dir, &src, &hash).unwrap();
+    assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 320);
+    std::fs::remove_file(&src).unwrap();
+    assert_eq!(preview::cached(&dir, &src, &hash).unwrap(), bytes);
+    assert!(preview::cached(&dir, &src, &"b".repeat(64)).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }

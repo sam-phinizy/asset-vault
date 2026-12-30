@@ -42,6 +42,7 @@ pub async fn init_pool(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
             metadata_edited INTEGER NOT NULL DEFAULT 0,
             extra_json TEXT NOT NULL DEFAULT '{}'
         );
+        CREATE INDEX IF NOT EXISTS idx_assets_title_id ON assets(title COLLATE NOCASE, id);
         CREATE INDEX IF NOT EXISTS idx_assets_category ON assets(category);
         CREATE INDEX IF NOT EXISTS idx_assets_pack ON assets(pack);
         CREATE INDEX IF NOT EXISTS idx_assets_file_type ON assets(file_type);
@@ -136,7 +137,9 @@ fn row_to_asset(row: &sqlx::sqlite::SqliteRow, public_url: &str) -> Asset {
         category: row.get("category"),
         file_type: row.get("file_type"),
         pack: row.get("pack"),
-        source: row.try_get("source").unwrap_or_else(|_| "local".to_string()),
+        source: row
+            .try_get("source")
+            .unwrap_or_else(|_| "local".to_string()),
         tags,
         description: row.get("description"),
         licenses,
@@ -168,77 +171,72 @@ fn encode_uri_component(s: &str) -> String {
     out
 }
 
-pub async fn all_assets(pool: &SqlitePool, public_url: &str) -> Result<Vec<Asset>, sqlx::Error> {
-    let rows = sqlx::query("SELECT * FROM assets ORDER BY title COLLATE NOCASE ASC")
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.iter().map(|r| row_to_asset(r, public_url)).collect())
-}
-
 pub async fn search_assets(
     pool: &SqlitePool,
     public_url: &str,
     q: &SearchQuery,
 ) -> Result<(usize, Vec<Asset>), sqlx::Error> {
-    let all = all_assets(pool, public_url).await?;
-    let query = q.q.as_deref().unwrap_or("").trim().to_lowercase();
-    let cat = q.category.as_deref().unwrap_or("").trim().to_lowercase();
-    let tag = q.tag.as_deref().unwrap_or("").trim().to_lowercase();
-    let ft = q
-        .file_type
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase()
-        .trim_start_matches('.')
-        .to_string();
-    let pack = q.pack.as_deref().unwrap_or("").trim().to_lowercase();
-    let source = q.source.as_deref().unwrap_or("").trim().to_lowercase();
-
-    let mut filtered: Vec<Asset> = all
-        .into_iter()
-        .filter(|a| {
-            if !cat.is_empty() && a.category.to_lowercase() != cat {
-                return false;
-            }
-            if !ft.is_empty() && a.file_type.to_lowercase() != ft {
-                return false;
-            }
-            if !pack.is_empty() && a.pack.to_lowercase() != pack {
-                return false;
-            }
-            if !source.is_empty() && a.source.to_lowercase() != source {
-                return false;
-            }
-            if !tag.is_empty() && !a.tags.iter().any(|t| t.to_lowercase() == tag) {
-                return false;
-            }
-            if !query.is_empty() {
-                let hay = format!(
-                    "{} {} {} {} {}",
-                    a.title,
-                    a.description,
-                    a.original_name,
-                    a.pack,
-                    a.tags.join(" ")
-                )
-                .to_lowercase();
-                if !query.split_whitespace().all(|tok| hay.contains(tok)) {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect();
-
-    let total = filtered.len();
+    let mut conditions = Vec::new();
+    let mut args = Vec::new();
+    for (column, value) in [
+        ("category", &q.category),
+        ("file_type", &q.file_type),
+        ("pack", &q.pack),
+        ("source", &q.source),
+    ] {
+        let value = value.as_deref().unwrap_or("").trim();
+        let value = if column == "file_type" {
+            value.trim_start_matches('.')
+        } else {
+            value
+        };
+        if !value.is_empty() {
+            conditions.push(format!("{column} = ? COLLATE NOCASE"));
+            args.push(value);
+        }
+    }
+    if let Some(tag) = q.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        conditions.push(
+            "EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = ? COLLATE NOCASE)".into(),
+        );
+        args.push(tag);
+    }
+    for token in q.q.as_deref().unwrap_or("").split_whitespace() {
+        conditions.push("instr(lower(title || ' ' || description || ' ' || original_name || ' ' || pack || ' ' || tags_json), lower(?)) > 0".into());
+        args.push(token);
+    }
+    let filter = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    };
+    let mut tx = pool.begin().await?;
+    let count_sql = format!("SELECT count(*) FROM assets{filter}");
+    let mut count = sqlx::query_scalar::<_, i64>(&count_sql);
+    for arg in &args {
+        count = count.bind(*arg);
+    }
+    let total = count.fetch_one(&mut *tx).await? as usize;
     let offset = q.offset.unwrap_or(0);
-    let limit = q.limit.unwrap_or(200).clamp(1, 5000);
-    if offset >= filtered.len() {
+    if offset >= total {
         return Ok((total, vec![]));
     }
-    let slice = filtered.drain(offset..).take(limit).collect();
-    Ok((total, slice))
+    let sql =
+        format!("SELECT * FROM assets{filter} ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?");
+    let mut page = sqlx::query(&sql);
+    for arg in args {
+        page = page.bind(arg);
+    }
+    let rows = page
+        .bind(q.limit.unwrap_or(200).clamp(1, 5000) as i64)
+        .bind(offset as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((
+        total,
+        rows.iter().map(|r| row_to_asset(r, public_url)).collect(),
+    ))
 }
 
 pub async fn get_asset(
@@ -458,7 +456,7 @@ pub async fn list_tags(pool: &SqlitePool) -> Result<Vec<TagCount>, sqlx::Error> 
 }
 
 pub async fn stats(pool: &SqlitePool) -> Result<LibraryStats, sqlx::Error> {
-    let rows = sqlx::query("SELECT category, file_type, pack, source, size FROM assets")
+    let rows = sqlx::query("SELECT category, file_type, pack, source, sum(size) AS size, count(*) AS n FROM assets GROUP BY category, file_type, pack, source")
         .fetch_all(pool)
         .await?;
     let mut by_category = BTreeMap::new();
@@ -471,19 +469,41 @@ pub async fn stats(pool: &SqlitePool) -> Result<LibraryStats, sqlx::Error> {
         let ft: String = r.get("file_type");
         let pk: String = r.get("pack");
         let src: String = r.try_get("source").unwrap_or_else(|_| "local".to_string());
+        let n = r.get::<i64, _>("n") as usize;
         let sz: i64 = r.get("size");
-        *by_category.entry(cat).or_insert(0) += 1;
-        *by_file_type.entry(ft).or_insert(0) += 1;
-        *by_pack.entry(pk).or_insert(0) += 1;
-        *by_source.entry(src).or_insert(0) += 1;
+        *by_category.entry(cat).or_insert(0) += n;
+        *by_file_type.entry(ft).or_insert(0) += n;
+        *by_pack.entry(pk).or_insert(0) += n;
+        *by_source.entry(src).or_insert(0) += n;
         total_bytes += sz;
     }
     Ok(LibraryStats {
-        total: rows.len(),
+        total: by_category.values().sum(),
         total_bytes,
         by_category,
         by_file_type,
         by_pack,
         by_source,
     })
+}
+
+#[tokio::test]
+async fn stable_filtered_pages() {
+    let pool = init_pool(":memory:").await.unwrap();
+    for id in ["b", "a", "c"] {
+        sqlx::query("INSERT INTO assets (id,rel_path,original_name,title,category,file_type,pack,tags_json,description,licenses_json,size,sha256,mtime) VALUES (?,?,'x','Knight','mini','png','Party','[\"Red\"]','50%','[]',1,'',0)")
+            .bind(id).bind(id).execute(&pool).await.unwrap();
+    }
+    let mut q: SearchQuery = serde_json::from_str(r#"{"q":"red 50% KNIGHT","category":"Mini","tag":"RED","pack":"party","source":"Local","file_type":".PNG","limit":1,"offset":1}"#).unwrap();
+    let (total, page) = search_assets(&pool, "", &q).await.unwrap();
+    assert_eq!(total, 3);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].id, "b");
+    q.offset = Some(4);
+    let (total, page) = search_assets(&pool, "", &q).await.unwrap();
+    assert_eq!(total, 3);
+    assert!(page.is_empty());
+    q.tag = Some("re".into());
+    assert_eq!(search_assets(&pool, "", &q).await.unwrap().0, 0);
+    assert_eq!(stats(&pool).await.unwrap().total_bytes, 3);
 }

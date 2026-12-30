@@ -121,6 +121,11 @@
     <div class="stats-bar" id="statsBar" style="margin-left:12px">Loading...</div>
   </div>
 
+  <nav style="display:flex;align-items:center;justify-content:center;gap:12px;padding:8px">
+    <button id="prevPage" disabled>Previous</button>
+    <span id="pageInfo" aria-live="polite"></span>
+    <button id="nextPage" disabled>Next</button>
+  </nav>
   <div class="layout" id="layout">
     <div class="grid" id="grid"></div>
     <aside class="drawer" id="drawer" style="display:none"></aside>
@@ -173,11 +178,23 @@
       while (thumbQueue.length > 0) {
         const { asset, thumbEl } = thumbQueue.shift();
         if (!document.body.contains(thumbEl)) continue;
-        if (thumbCache.has(asset.id)) {
-          applyThumbImg(thumbEl, thumbCache.get(asset.id));
+        if (thumbCache.has(asset.sha256 || asset.id)) {
+          applyThumbImg(thumbEl, thumbCache.get(asset.sha256 || asset.id));
           continue;
         }
         try {
+          const hash = asset.sha256;
+          const slot = hash && !asset.previewUrl && asset.fileType === 'glb'
+            ? 'vault-model-v1-' + hash[0] : null;
+          if (slot) {
+            try {
+              const hit = JSON.parse(localStorage.getItem(slot));
+              if (hit?.hash === hash) {
+                applyThumbImg(thumbEl, hit.dataUrl);
+                continue;
+              }
+            } catch {}
+          }
           const obj = await new Promise((resolve, reject) => {
             const mUrl = asset.previewUrl || asset.fileUrl;
             const mExt = asset.previewExt || asset.fileType;
@@ -202,7 +219,18 @@
 
           renderer.render(scene, cam);
           const dataUrl = renderer.domElement.toDataURL('image/webp', 0.82);
-          thumbCache.set(asset.id, dataUrl);
+          if (slot) {
+            try { localStorage.setItem(slot, JSON.stringify({hash, dataUrl})); } catch {}
+          }
+          if (thumbCache.size >= 192) thumbCache.delete(thumbCache.keys().next().value);
+          thumbCache.set(asset.sha256 || asset.id, dataUrl);
+          obj.traverse(node => {
+            node.geometry?.dispose();
+            for (const mat of [node.material].flat().filter(Boolean)) {
+              for (const value of Object.values(mat)) if (value?.isTexture) value.dispose();
+              mat.dispose();
+            }
+          });
           applyThumbImg(thumbEl, dataUrl);
         } catch (e) {
           // Keep fallback icon on parse failure
@@ -233,8 +261,8 @@
           thumbObserver.unobserve(el);
           const asset = state.assets.find(x => x.id === el.dataset.id);
           if (!asset) continue;
-          if (thumbCache.has(asset.id)) {
-            applyThumbImg(el, thumbCache.get(asset.id));
+          if (thumbCache.has(asset.sha256 || asset.id)) {
+            applyThumbImg(el, thumbCache.get(asset.sha256 || asset.id));
           } else {
             thumbQueue.push({ asset, thumbEl: el });
             processThumbQueue();
@@ -260,18 +288,49 @@
       sel.value = cur;
     }
 
-    async function loadAssets() {
+    let offset = 0, pending;
+    const pageSize = 96;
+    $('prevPage').onclick = () => loadAssets(Math.max(0, offset - pageSize));
+    $('nextPage').onclick = () => loadAssets(offset + pageSize);
+    async function loadAssets(start = 0) {
+      pending?.abort();
+      const request = pending = new AbortController();
       const params = new URLSearchParams();
       if (state.q) params.set('q', state.q);
       if (state.category) params.set('category', state.category);
       if (state.pack) params.set('pack', state.pack);
       if (state.source) params.set('source', state.source);
       if (state.tag) params.set('tag', state.tag);
-      params.set('limit', state.groupMinis ? '2000' : '240');
-      const data = await fetch('/api/assets?' + params.toString()).then(r => r.json());
-      state.assets = data.assets;
-      renderGrid(data.total);
+      params.set('limit', pageSize);
+      params.set('offset', start);
+      try {
+        const res = await fetch('/api/assets?' + params, {signal: request.signal});
+        if (!res.ok) throw Error(res.status);
+        const data = await res.json();
+        if (request !== pending) return;
+        if (start && start >= data.total) return loadAssets();
+        offset = start;
+        state.assets = data.assets;
+        $('pageInfo').textContent = (data.total ? (start + 1) + '–' + (start + data.assets.length) : '0') + ' of ' + data.total.toLocaleString() + ' files';
+        $('prevPage').disabled = !start;
+        $('nextPage').disabled = start + pageSize >= data.total;
+        renderGrid(data.total);
+      } catch (e) {
+        if (!request.signal.aborted) $('pageInfo').textContent = 'Could not load assets. Retry or refresh.';
+      }
     }
+
+    function previewUrl(a) {
+      return a.sha256 && a.fileType !== 'svg' ? '/preview/' + encodeURIComponent(a.id) + '/' + a.sha256 : a.fileUrl;
+    }
+    document.addEventListener('error', e => {
+      const img = e.target;
+      if (img instanceof HTMLImageElement && img.dataset.original) {
+        const url = img.dataset.original;
+        delete img.dataset.original;
+        img.src = url;
+      }
+    }, true);
 
     const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
     const isImageAsset = a => IMAGE_EXTS.includes((a.fileType || '').toLowerCase());
@@ -386,7 +445,7 @@
         }
         const isImage = isImageAsset(a);
         const is3d = (a.category === 'model' && ['glb', 'gltf', 'fbx'].includes(a.fileType)) || Boolean(previewPath);
-        if (isImage) thumb = `<img src="${a.fileUrl}" loading="lazy" alt="">`;
+        if (isImage) thumb = `<img src="${previewUrl(a)}" data-original="${a.fileUrl}" loading="lazy" alt="">`;
         else if (a.category === 'audio') thumb = '<div class="icon">🔊</div>';
         else if (a.category === 'model') thumb = '<div class="icon">🧊</div>';
         else if (a.category === 'scene') thumb = '<div class="icon">🎬</div>';
@@ -454,7 +513,7 @@
                 const active = isAct ? 'border-color:var(--accent);color:var(--accent);background:rgba(88,166,255,0.16);box-shadow:0 0 0 1px var(--accent);' : '';
                 const shortLabel = (it.originalName || it.title).replace(/\.[^.]+$/, '').replace(new RegExp('^' + group.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[ _-]*', 'i'), '').trim() || it.fileType.toUpperCase();
                 if (isImageAsset(it)) {
-                  return `<button type="button" class="variant-btn" data-vid="${it.id}" title="${escapeHtml(it.originalName)}" style="padding:3px;width:58px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:0.62rem;overflow:hidden;${active}"><img src="${it.fileUrl}" loading="lazy" alt="" style="width:48px;height:48px;object-fit:contain;background:#090d12;border-radius:4px;" /><span style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(shortLabel.slice(0, 12))}</span></button>`;
+                  return `<button type="button" class="variant-btn" data-vid="${it.id}" title="${escapeHtml(it.originalName)}" style="padding:3px;width:58px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:0.62rem;overflow:hidden;${active}"><img src="${previewUrl(it)}" data-original="${it.fileUrl}" loading="lazy" alt="" style="width:48px;height:48px;object-fit:contain;background:#090d12;border-radius:4px;" /><span style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(shortLabel.slice(0, 12))}</span></button>`;
                 }
                 const icon = it.fileType === 'pdf' ? '📄' : (it.fileType === 'stl' || it.fileType === '3mf') ? '♟️' : '📦';
                 return `<button type="button" class="variant-btn" data-vid="${it.id}" title="${escapeHtml(it.originalName)}" style="padding:4px 8px;font-size:0.7rem;display:flex;align-items:center;gap:4px;${active}"><span>${icon}</span><span>${escapeHtml(shortLabel.slice(0, 26))}</span></button>`;
